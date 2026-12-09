@@ -57,12 +57,13 @@ void LoadSettings(const std::wstring& dir) {
                 "enabled=1\r\n"
                 "\r\n"
                 "[announce]\r\n"
-                "; 1 = in coaches a chime and a voice announce the destination a few minutes before arrival. 0 = off.\r\n"
+                "; 1 = in coaches a chime and a voice announce every stop of a bus line (and the destination) a few minutes\r\n"
+                "; before arrival. 0 = off.\r\n"
                 "enabled=1\r\n"
                 "; real minutes before arrival\r\n"
                 "minutes=5\r\n"
-                "; 0..100\r\n"
-                "volume=80\r\n"
+                "; 0..200 (100 = normal, above 100 louder with a soft limiter)\r\n"
+                "volume=100\r\n"
                 "; auto = the language of the game. Or language codes (de, en, fr, pl, pt_br, ...), several with commas:\r\n"
                 "; auto,en = first in the game's language, then in English. Voices: CoachNowPlaying_piper\\voice, else Windows.\r\n"
                 "language=auto\r\n";
@@ -79,7 +80,7 @@ void LoadSettings(const std::wstring& dir) {
     EnsureKey(ini, L"touch", L"enabled", L"1");
     EnsureKey(ini, L"announce", L"enabled", L"1");
     EnsureKey(ini, L"announce", L"minutes", L"5");
-    EnsureKey(ini, L"announce", L"volume", L"80");
+    EnsureKey(ini, L"announce", L"volume", L"100");
     EnsureKey(ini, L"announce", L"language", L"auto");
     WritePrivateProfileStringW(L"beta", L"touch", nullptr, ini.c_str());
     WritePrivateProfileStringW(L"radio", L"stale_ms", nullptr, ini.c_str());
@@ -98,7 +99,7 @@ void LoadSettings(const std::wstring& dir) {
     g_settings.autoFit = static_cast<int>(GetPrivateProfileIntW(L"screen", L"auto_fit", 1, ini.c_str()));
     g_settings.announce = GetPrivateProfileIntW(L"announce", L"enabled", 1, ini.c_str()) != 0;
     g_settings.announceMinutes = std::max(1, static_cast<int>(GetPrivateProfileIntW(L"announce", L"minutes", 5, ini.c_str())));
-    g_settings.announceVolume = static_cast<int>(GetPrivateProfileIntW(L"announce", L"volume", 80, ini.c_str()));
+    g_settings.announceVolume = static_cast<int>(GetPrivateProfileIntW(L"announce", L"volume", 100, ini.c_str()));
     {
         wchar_t lang[64] = {};
         GetPrivateProfileStringW(L"announce", L"language", L"auto", lang, 64, ini.c_str());

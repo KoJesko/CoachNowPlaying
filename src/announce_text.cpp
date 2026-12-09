@@ -1,4 +1,4 @@
-#include "announce_text.h"
+﻿#include "announce_text.h"
 
 #include "log.h"
 #include "text_util.h"
@@ -186,6 +186,61 @@ const Text* Find(const AnnounceLang& l) {
     return nullptr;
 }
 
+// Announcement before an intermediate stop of a bus line ({D} = stop, named after a noun like the final texts).
+struct StopText {
+    const wchar_t* key;
+    const wchar_t* text;
+};
+const StopText kStopTexts[] = {
+    {L"de", L"Sehr geehrte Fahrgäste, in wenigen Minuten erreichen wir unseren nächsten Halt: {D}."},
+    {L"en", L"Ladies and gentlemen, in a few minutes we will reach our next stop: {D}."},
+    {L"en_us", L"Ladies and gentlemen, in a few minutes we'll reach our next stop: {D}."},
+    {L"fr", L"Mesdames et messieurs, dans quelques minutes nous arriverons à notre prochain arrêt : {D}."},
+    {L"es", L"Señoras y señores, en unos minutos llegaremos a nuestra próxima parada: {D}."},
+    {L"es_la", L"Señoras y señores, en unos minutos llegaremos a nuestra próxima parada: {D}."},
+    {L"it", L"Gentili passeggeri, tra pochi minuti arriveremo alla prossima fermata: {D}."},
+    {L"pt", L"Caros passageiros, dentro de poucos minutos chegaremos à próxima paragem: {D}."},
+    {L"pt_br", L"Senhoras e senhores, em poucos minutos chegaremos à próxima parada: {D}."},
+    {L"nl", L"Dames en heren, over enkele minuten bereiken we onze volgende halte: {D}."},
+    {L"da", L"Kære passagerer, om få minutter når vi vores næste stoppested: {D}."},
+    {L"no", L"Kjære passasjerer, om noen minutter når vi neste stopp: {D}."},
+    {L"sv", L"Bästa resenärer, om några minuter når vi nästa hållplats: {D}."},
+    {L"fi", L"Hyvät matkustajat, saavumme muutaman minuutin kuluttua seuraavalle pysäkille: {D}."},
+    {L"et", L"Head reisijad, mõne minuti pärast jõuame järgmisse peatusesse: {D}."},
+    {L"lv", L"Godātie pasažieri, pēc dažām minūtēm mēs ieradīsimies nākamajā pieturā: {D}."},
+    {L"lt", L"Gerbiami keleiviai, po kelių minučių atvyksime į kitą stotelę: {D}."},
+    {L"pl", L"Szanowni Państwo, za kilka minut dotrzemy do następnego przystanku: {D}."},
+    {L"cs", L"Vážení cestující, za několik minut dorazíme do příští zastávky: {D}."},
+    {L"sk", L"Vážení cestujúci, o niekoľko minút prídeme na ďalšiu zastávku: {D}."},
+    {L"hu", L"Kedves Utasaink! Néhány perc múlva megérkezünk következő megállónkhoz: {D}."},
+    {L"ro", L"Stimați pasageri, în câteva minute ajungem la următoarea stație: {D}."},
+    {L"sl", L"Spoštovani potniki, čez nekaj minut prispemo na naslednje postajališče: {D}."},
+    {L"hr", L"Poštovani putnici, za nekoliko minuta stižemo na sljedeće stajalište: {D}."},
+    {L"sr", L"Поштовани путници, за неколико минута стижемо на следеће стајалиште: {D}."},
+    {L"bg", L"Уважаеми пътници, след няколко минути пристигаме на следващата спирка: {D}."},
+    {L"mk", L"Почитувани патници, за неколку минути пристигнуваме на следната постојка: {D}."},
+    {L"ru", L"Уважаемые пассажиры, через несколько минут мы прибываем на следующую остановку: {D}."},
+    {L"uk", L"Шановні пасажири, за кілька хвилин ми прибуваємо на наступну зупинку: {D}."},
+    {L"el", L"Αγαπητοί επιβάτες, σε λίγα λεπτά φτάνουμε στην επόμενη στάση μας: {D}."},
+    {L"tr", L"Sayın yolcularımız, birkaç dakika içinde bir sonraki durağımıza ulaşıyoruz: {D}."},
+    {L"ca", L"Senyores i senyors, d'aquí a uns minuts arribarem a la propera parada: {D}."},
+    {L"gl", L"Señoras e señores, en poucos minutos chegaremos á próxima parada: {D}."},
+    {L"eu", L"Bidaiari agurgarriak, minutu gutxi barru hurrengo geltokira iritsiko gara: {D}."},
+    {L"ka", L"ძვირფასო მგზავრებო, რამდენიმე წუთში მივაღწევთ შემდეგ გაჩერებას: {D}."},
+    {L"ko", L"승객 여러분, 잠시 후 다음 정류장인 {D}에 도착합니다."},
+    {L"ja", L"皆様、まもなく次の停留所、{D}に到着いたします。"},
+    {L"zh", L"各位乘客，我们将在几分钟后到达下一站：{D}。"},
+    {L"zh_tw", L"各位乘客，我們將在幾分鐘後抵達下一站：{D}。"},
+    {L"vi", L"Kính thưa quý khách, chỉ ít phút nữa chúng ta sẽ đến điểm dừng tiếp theo: {D}."},
+};
+
+const StopText* FindStop(const AnnounceLang& l) {
+    const std::wstring code = l.Code();
+    for (const StopText& t : kStopTexts) if (code == t.key) return &t;
+    for (const StopText& t : kStopTexts) if (l.base == t.key) return &t;
+    return nullptr;
+}
+
 void Replace(std::wstring& s, const wchar_t* what, const std::wstring& with) {
     const size_t p = s.find(what);
     if (p != std::wstring::npos) s.replace(p, wcslen(what), with);
@@ -250,7 +305,14 @@ std::wstring PiperVoiceFile(const std::wstring& dir, const AnnounceLang& lang) {
     return L"";
 }
 
-std::wstring AnnounceText(const AnnounceLang& lang, const std::wstring& dest, int hour) {
+std::wstring AnnounceText(const AnnounceLang& lang, const std::wstring& dest, int hour, bool intermediate) {
+    if (intermediate && !dest.empty()) {
+        const StopText* st = FindStop(lang);
+        if (!st) st = &kStopTexts[1];
+        std::wstring s = st->text;
+        Replace(s, L"{D}", dest);
+        return s;
+    }
     const Text* t = Find(lang);
     if (!t) t = &kTexts[1];
     const int w = hour >= 5 && hour < 18 ? 0 : hour >= 18 && hour < 22 ? 1 : 2;

@@ -18,7 +18,8 @@ void PaxSetTimeScale(float scale);              // in-game seconds per real seco
 
 // State for the TV picture; key changes whenever the picture has to be redrawn.
 struct PaxView {
-    std::wstring source, destination;
+    std::wstring source, destination;   // bus line: first and final stop
+    std::wstring nextStop;              // bus line: next stop when it is not the final one, else empty
     float progress = -1.0f;  // 0..1 along the job, < 0 = unknown
     bool arriving = false;   // within the announcement window
     std::wstring key;

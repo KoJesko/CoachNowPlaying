@@ -17,7 +17,8 @@ struct AnnounceLang {
 std::vector<AnnounceLang> AnnounceLanguages(const std::wstring& setting);
 
 // The announcement in that language ("Ladies and gentlemen, we will arrive in <dest> ...", wish by the hour).
-std::wstring AnnounceText(const AnnounceLang& lang, const std::wstring& dest, int hour);
+// intermediate = before a stop that is not the end of a bus line ("our next stop: <dest>"; no thanks / wish).
+std::wstring AnnounceText(const AnnounceLang& lang, const std::wstring& dest, int hour, bool intermediate = false);
 bool HaveAnnounceText(const std::wstring& base);
 
 // The language set in the game (config.cfg g_lang, else g_lang_init, else Windows).
