@@ -250,17 +250,18 @@ SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const info, const scs
     } else if (strcmp(c->id, "bus_job") == 0) {
         ep::BusJobConfig(c->attributes);
     } else if (strcmp(c->id, "job") == 0) {
-        std::string src, dst;
+        std::string src, dst, srcId, dstId;
         float km = 0.0f;
         for (const scs_named_value_t* a = c->attributes; a && a->name; ++a) {
-            if (strcmp(a->name, "source.city") == 0 && a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value)
-                src = a->value.value_string.value;
-            else if (strcmp(a->name, "destination.city") == 0 && a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value)
-                dst = a->value.value_string.value;
+            const bool str = a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value;
+            if (str && strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city) == 0) src = a->value.value_string.value;
+            else if (str && strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city) == 0) dst = a->value.value_string.value;
+            else if (str && strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city_id) == 0) srcId = a->value.value_string.value;
+            else if (str && strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city_id) == 0) dstId = a->value.value_string.value;
             else if (strcmp(a->name, "planned_distance.km") == 0)
                 km = static_cast<float>(NumberOf(a->value));
         }
-        ep::PaxSetJob(src, dst, km);  // empty attribute set = no job
+        ep::PaxSetJob(src, dst, km, srcId, dstId);  // empty attribute set = no job
     }
 }
 

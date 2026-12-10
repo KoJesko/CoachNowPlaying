@@ -4,6 +4,7 @@
 #include "plate.h"
 
 #include "bus_job.h"
+#include "city_names.h"
 #include "cover_lookup.h"
 #include "log.h"
 #include "media.h"
@@ -182,14 +183,14 @@ void NextStopText(std::wstring& name, std::wstring& main, std::wstring& suffix) 
     const unsigned days = static_cast<unsigned>(eta / 1440u - now / 1440u);
     wchar_t buf[16];
     swprintf(buf, 16, L"%02u:%02u", minuteOfDay / 60u, minuteOfDay % 60u);
-    name = leg.nextName;
+    name = CityDisplayName(leg.nextName);
     main = buf;
     if (days > 0) { swprintf(buf, 16, L"+%u", days); suffix = buf; }
 }
 // Name of the next stop (bus job) or the destination city of the job; empty without either.
 void StopText(std::wstring& main) {
     BusStop next;
-    if (BusJobNext(next) && !next.name.empty()) { main = next.name; return; }
+    if (BusJobNext(next) && !next.name.empty()) { main = CityDisplayName(next.name); return; }
     main = PaxGetView(g_gameMinutes.load(), g_haveGameTime.load(), g_navSeconds.load(), g_navMeters.load()).destination;
 }
 

@@ -12,7 +12,9 @@ namespace ep {
 //    destination, arrival time, clock, remaining distance and a progress bar (drawn by eta_screen.cpp via PaxDraw)
 //  - a few minutes before arrival a chime plays and a voice announces the destination (Windows speech, SAPI)
 // Telemetry input:
-void PaxSetJob(const std::string& sourceCity, const std::string& destinationCity, float plannedKm);  // empty = no job
+// Empty = no job. The ids ("munchen") find the cities in the city table (local names, the "local" language).
+void PaxSetJob(const std::string& sourceCity, const std::string& destinationCity, float plannedKm,
+               const std::string& sourceId = {}, const std::string& destinationId = {});
 void PaxSetVehicle(const std::string& idText);  // brand id + id + name of the player's vehicle
 void PaxSetTimeScale(float scale);              // in-game seconds per real second
 

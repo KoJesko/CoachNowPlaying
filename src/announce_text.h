@@ -13,8 +13,10 @@ struct AnnounceLang {
 };
 
 // [announce] language: comma separated list, "auto" = the game's language (config.cfg g_lang), e.g. "auto", "fr",
-// "auto,en". Unknown languages fall back to English. Never empty.
-std::vector<AnnounceLang> AnnounceLanguages(const std::wstring& setting);
+// "auto,en". "local" = the language spoken where the bus is going (local: that stop's language, nullptr or empty
+// base = unknown or one the announcements don't have: the entry is left out). "dual" = "local,auto". The same
+// language twice is announced once. Unknown languages fall back to English. Never empty (game's language).
+std::vector<AnnounceLang> AnnounceLanguages(const std::wstring& setting, const AnnounceLang* local = nullptr);
 
 // The announcement in that language ("Ladies and gentlemen, we will arrive in <dest> ...", wish by the hour).
 // intermediate = before a stop that is not the end of a bus line ("our next stop: <dest>"; no thanks / wish).

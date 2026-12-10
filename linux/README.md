@@ -75,9 +75,16 @@ Copy the `CoachNowPlaying_piper` folder from the upstream release ZIP too if you
 
 ### Announcements on coach jobs
 
-On a Coaches DLC job this build reads the game's `bus_job` data and announces **every stop by name** a few minutes
-before it ("our next stop is Egilsstaðir…"), and the end of the trip at the last stop. The passenger TV shows the next
-stop. Upstream only knew the freight job, so it said "our destination" before whatever the GPS pointed at.
+Since upstream 0.9.0, upstream and this build share the same coach-job code: the plugin reads the game's `bus_job` data,
+estimates the time to the next stop (the GPS only knows the final one), announces **every stop by name** a few minutes
+before it, and shows it on the CarPlay screen, the passenger TV and the trip page.
+
+This fork adds **local and dual-language announcements**. With `[announce] language=local` the announcement uses the
+language of the country the bus is driving to. With `language=dual` (= `local,auto`) it comes in the local language
+first, then in the game's: "Nächster Halt: München" then "Next stop: Munich". Each language uses its own name for the
+city. With the game's "translate city names" option off, the TV and the CarPlay screen show local names too. The city
+table (`src/city_names_data.inc`) is generated from the game files by `tools/gen_city_names.py`; re-run it after a new
+map DLC (see the script's header).
 
 ### Without the mod (TruckersMP): CarPlay on the game's own cab screen
 

@@ -256,23 +256,30 @@ bool HaveAnnounceText(const std::wstring& base) {
     return Find(l) != nullptr;
 }
 
-std::vector<AnnounceLang> AnnounceLanguages(const std::wstring& setting) {
+std::vector<AnnounceLang> AnnounceLanguages(const std::wstring& setting, const AnnounceLang* local) {
     std::vector<AnnounceLang> out;
+    std::wstring list = setting;
+    for (size_t d; (d = Lower(list).find(L"dual")) != std::wstring::npos;) list.replace(d, 4, L"local,auto");
     size_t s = 0;
-    while (s <= setting.size()) {
-        size_t e = setting.find(L',', s);
-        if (e == std::wstring::npos) e = setting.size();
-        std::wstring item = setting.substr(s, e - s);
+    while (s <= list.size()) {
+        size_t e = list.find(L',', s);
+        if (e == std::wstring::npos) e = list.size();
+        std::wstring item = list.substr(s, e - s);
         while (!item.empty() && iswspace(item.front())) item.erase(item.begin());
         while (!item.empty() && iswspace(item.back())) item.pop_back();
+        if (Lower(item) == L"local") {
+            // stop or destination not in the city table, or its language has no announcement text: left out
+            if (!local || local->base.empty() || !Find(*local)) item.clear();
+        }
         if (!item.empty()) {
-            AnnounceLang l = Lower(item) == L"auto" ? GameLanguage() : Parse(item);
+            const std::wstring low = Lower(item);
+            AnnounceLang l = low == L"auto" ? GameLanguage() : low == L"local" ? *local : Parse(item);
             if (!Find(l)) {
                 Logf("ANNOUNCE no text for language '%ls', English is used", l.Code().c_str());
                 l = Parse(L"en_gb");
             }
-            bool dup = false;
-            for (const auto& o : out) dup = dup || o.Code() == l.Code();
+            bool dup = false;  // "local,auto" in the game's own country: once (de and de_de count as the same)
+            for (const auto& o : out) dup = dup || o.Code() == l.Code() || (o.base == l.base && (o.region.empty() || l.region.empty() || o.region == o.base || l.region == l.base));
             if (!dup) out.push_back(l);
         }
         s = e + 1;

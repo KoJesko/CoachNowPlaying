@@ -65,7 +65,9 @@ void LoadSettings(const std::wstring& dir) {
                 "; 0..200 (100 = normal, above 100 louder with a soft limiter)\r\n"
                 "volume=100\r\n"
                 "; auto = the language of the game. Or language codes (de, en, fr, pl, pt_br, ...), several with commas:\r\n"
-                "; auto,en = first in the game's language, then in English. Voices: CoachNowPlaying_piper\\voice, else Windows.\r\n"
+                "; auto,en = first in the game's language, then in English. local = the language of the country the bus drives\r\n"
+                "; to (Munich: German, Lyon: French), each city named like there. dual = local,auto: in the local language,\r\n"
+                "; then in the game's (once where they are the same). Voices: CoachNowPlaying_piper\\voice, else Windows.\r\n"
                 "language=auto\r\n";
             fwrite(text, 1, sizeof(text) - 1, f);
             fclose(f);

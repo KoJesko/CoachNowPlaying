@@ -2,6 +2,7 @@
 
 #include "announce_text.h"
 #include "bus_job.h"
+#include "city_names.h"
 #include "tv_text.h"
 
 #include "log.h"
@@ -27,6 +28,7 @@ namespace {
 
 std::mutex g_mx;
 std::wstring g_source, g_dest;
+std::string g_sourceId, g_destId;  // telemetry city ids ("munchen"), for the city table
 float g_plannedKm = 0.0f;
 std::string g_vehicle;
 std::atomic<bool> g_isCoach{false};
@@ -254,14 +256,21 @@ std::vector<uint8_t> WithDing(const std::vector<double>& voice, int rate, double
 
 // One announcement per configured language (auto = the game's language), the chime before the first.
 // Per language: Piper voice of that language (coach sound) -> Windows voice of that language -> English.
-void Speak(std::wstring dest, int hour, bool intermediate) {
+// city = the stop or destination in the city table (-1 = not in it): names it in each language and gives "local".
+void Speak(std::wstring dest, int hour, bool intermediate, int city) {
     const Settings& st = GetSettings();
     const double gain = std::clamp(st.announceVolume, 0, 200) / 100.0;
     bool first = true;
     bool comTried = false, com = false;
-    for (AnnounceLang lang : AnnounceLanguages(st.announceLanguage)) {
+    const AnnounceLang local = CityLanguage(city);
+    const std::vector<AnnounceLang> langs = AnnounceLanguages(st.announceLanguage, city >= 0 ? &local : nullptr);
+    std::wstring list;
+    for (const auto& l : langs) list += (list.empty() ? L"" : L", ") + l.Code();
+    Logf("ANNOUNCE languages: %ls (local: %ls)", list.c_str(), city < 0 ? L"city not in the table" : local.base.empty() ? L"none" : local.Code().c_str());
+    for (AnnounceLang lang : langs) {
         for (int attempt = 0; attempt < 2; ++attempt) {
-            const std::wstring text = AnnounceText(lang, dest, hour, intermediate);
+            const std::wstring name = city >= 0 ? CityNameIn(city, lang) : dest;
+            const std::wstring text = AnnounceText(lang, name.empty() ? dest : name, hour, intermediate);
             std::vector<double> voice;
             int rate = 22050;
             if (PiperSay(text, lang, voice, rate)) {
@@ -301,10 +310,13 @@ void Speak(std::wstring dest, int hour, bool intermediate) {
 }
 }  // namespace
 
-void PaxSetJob(const std::string& sourceCity, const std::string& destinationCity, float plannedKm) {
+void PaxSetJob(const std::string& sourceCity, const std::string& destinationCity, float plannedKm,
+               const std::string& sourceId, const std::string& destinationId) {
     std::lock_guard<std::mutex> lock(g_mx);
     g_source = ToWide(sourceCity);
     g_dest = ToWide(destinationCity);
+    g_sourceId = sourceId;
+    g_destId = destinationId;
     g_plannedKm = plannedKm;
     Logf("PAX job: '%s' -> '%s', %.0f km", sourceCity.c_str(), destinationCity.c_str(), plannedKm);
 }
@@ -328,22 +340,29 @@ void PaxSetTimeScale(float scale) { g_scale = scale; }
 PaxView PaxGetView(uint32_t gameMinutes, bool haveTime, float navSeconds, float navMeters) {
     PaxView v;
     float planned;
+    std::string sourceId, destId;
     {
         std::lock_guard<std::mutex> lock(g_mx);
         v.source = g_source;
         v.destination = g_dest;
+        sourceId = g_sourceId;
+        destId = g_destId;
         planned = g_plannedKm;
     }
     // bus line: first stop -> final stop, the announcement window counts to the next stop
     float toNext = navSeconds;
     BusLeg leg;
     if (BusJobLeg(gameMinutes, navSeconds, leg)) {
-        if (!leg.firstName.empty()) v.source = leg.firstName;
-        if (!leg.finalName.empty()) v.destination = leg.finalName;
+        if (!leg.firstName.empty()) { v.source = leg.firstName; sourceId.clear(); }
+        if (!leg.finalName.empty()) { v.destination = leg.finalName; destId.clear(); }
         if (!leg.last) v.nextStop = leg.nextName;
         toNext = leg.nextSeconds;
         if (BusJobPlannedKm() > 0.5f) planned = BusJobPlannedKm();
     }
+    // "translate city names" off in the game: the local names, like the game's own signs and map
+    v.source = CityDisplayName(v.source, sourceId);
+    v.destination = CityDisplayName(v.destination, destId);
+    v.nextStop = CityDisplayName(v.nextStop);
     if (planned > 0.5f && navMeters > 0.0f) v.progress = std::clamp(1.0f - navMeters / (planned * 1000.0f), 0.0f, 1.0f);
     v.arriving = InWindow(toNext, navMeters);
     wchar_t buf[96];
@@ -357,9 +376,11 @@ void PaxTick(uint32_t gameMinutes, float navSeconds, float navMeters) {
     const Settings& st = GetSettings();
     if (!st.announce || !g_isCoach.load()) return;
     std::wstring dest;
+    std::string destId;
     {
         std::lock_guard<std::mutex> lock(g_mx);
         dest = g_dest;
+        destId = g_destId;
     }
     // bus line: announce every stop (navigation leads to the final stop, the time to the next one is estimated)
     float toNext = navSeconds;
@@ -368,6 +389,7 @@ void PaxTick(uint32_t gameMinutes, float navSeconds, float navMeters) {
     BusLeg leg;
     if (navSeconds > 0.0f && BusJobLeg(gameMinutes, navSeconds, leg)) {
         dest = leg.nextName;
+        destId.clear();  // bus stops come by name only
         toNext = leg.nextSeconds;
         intermediate = !leg.last;
         routeKey = std::to_wstring(leg.stage) + L"|" + leg.nextName;
@@ -389,7 +411,7 @@ void PaxTick(uint32_t gameMinutes, float navSeconds, float navMeters) {
     const int hour = static_cast<int>((gameMinutes % 1440u) / 60u);
     Logf("ANNOUNCE %.0f s (real) before '%ls' (%s, %.0f m to the end of the route)", left, routeKey.c_str(),
          intermediate ? "intermediate stop" : "destination", navMeters);
-    std::thread(Speak, dest, hour, intermediate).detach();
+    std::thread(Speak, dest, hour, intermediate, CityFind(destId, dest)).detach();
 }
 
 // ---- TV picture ----------------------------------------------------------------------------------------------------
