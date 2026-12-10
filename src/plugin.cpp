@@ -24,6 +24,7 @@ extern "C" {
 #include <common/scssdk_telemetry_common_configs.h>
 #include <common/scssdk_telemetry_truck_common_channels.h>
 }
+#include "bus_job.h"
 #include "eta_screen.h"
 #include "passenger.h"
 
@@ -215,6 +216,17 @@ double NumberOf(const scs_value_t& v) {
     }
 }
 
+SCSAPI_VOID OnBusStages(const scs_string_t name, const scs_u32_t, const scs_value_t* const v, const scs_context_t) {
+    if (!v || !name) return;
+    const int n = static_cast<int>(NumberOf(*v));
+    if (strcmp(name, "bus.stages.count") == 0) ep::BusJobStages(n, -1);
+    else ep::BusJobStages(-1, n);
+}
+SCSAPI_VOID OnGameplay(const scs_event_t, const void* const info, const scs_context_t) {
+    const auto* g = static_cast<const scs_telemetry_gameplay_event_t*>(info);
+    if (g && g->id) ep::BusJobLogGameplay(g->id, g->attributes);
+}
+
 SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const info, const scs_context_t) {
     const auto* c = static_cast<const scs_telemetry_configuration_t*>(info);
     if (!c || !c->id) return;
@@ -235,35 +247,21 @@ SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const info, const scs
             else if (strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_license_plate_country_id) == 0) country = a->value.value_string.value;
         }
         if (!plate.empty()) ep::EtaSetPlate(plate, country);
+    } else if (strcmp(c->id, "bus_job") == 0) {
+        ep::BusJobConfig(c->attributes);
     } else if (strcmp(c->id, "job") == 0) {
-        std::string src, dst;
+        std::string src, dst, srcId, dstId;
         float km = 0.0f;
         for (const scs_named_value_t* a = c->attributes; a && a->name; ++a) {
-            if (strcmp(a->name, "source.city") == 0 && a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value)
-                src = a->value.value_string.value;
-            else if (strcmp(a->name, "destination.city") == 0 && a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value)
-                dst = a->value.value_string.value;
+            const bool str = a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value;
+            if (str && strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city) == 0) src = a->value.value_string.value;
+            else if (str && strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city) == 0) dst = a->value.value_string.value;
+            else if (str && strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_source_city_id) == 0) srcId = a->value.value_string.value;
+            else if (str && strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_destination_city_id) == 0) dstId = a->value.value_string.value;
             else if (strcmp(a->name, "planned_distance.km") == 0)
                 km = static_cast<float>(NumberOf(a->value));
         }
-        ep::PaxSetJob(src, dst, km);  // empty attribute set = no job
-    } else if (strcmp(c->id, "bus_job") == 0) {
-        // Coaches DLC. Not in the SDK headers: bus.stages.count / bus.stages.current, and per stage index
-        // destination_stop.name etc. The config is re-sent at every stop with stages.current + 1. It is empty
-        // when there is no coach job (also briefly while a save loads). The last stage never counts past itself.
-        int count = 0, current = -1;
-        for (const scs_named_value_t* a = c->attributes; a && a->name; ++a) {
-            if (strcmp(a->name, "bus.stages.count") == 0) count = static_cast<int>(NumberOf(a->value));
-            else if (strcmp(a->name, "bus.stages.current") == 0) current = static_cast<int>(NumberOf(a->value));
-        }
-        std::string next;
-        for (const scs_named_value_t* a = c->attributes; a && a->name; ++a) {
-            if (current >= 0 && a->index == static_cast<scs_u32_t>(current) &&
-                strcmp(a->name, "destination_stop.name") == 0 && a->value.type == SCS_VALUE_TYPE_string &&
-                a->value.value_string.value)
-                next = a->value.value_string.value;
-        }
-        ep::PaxSetBusStop(next, current, count > 0 && current == count - 1);
+        ep::PaxSetJob(src, dst, km, srcId, dstId);  // empty attribute set = no job
     }
 }
 
@@ -338,6 +336,9 @@ extern "C" SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version,
         if (p->register_for_event) {
             p->register_for_event(SCS_TELEMETRY_EVENT_configuration, OnConfiguration, nullptr);
             p->register_for_event(SCS_TELEMETRY_EVENT_frame_end, OnFrameEnd, nullptr);
+            // gameplay events (bus stop reached etc. - logged, SCS has not documented the bus ones yet)
+            const scs_result_t gr = p->register_for_event(SCS_TELEMETRY_EVENT_gameplay, OnGameplay, nullptr);
+            ep::Logf("gameplay events: %s", gr == SCS_RESULT_ok ? "registered" : "not available");
         }
         if (p->register_for_channel) {
             p->register_for_channel(SCS_TELEMETRY_CHANNEL_game_time, SCS_U32_NIL, SCS_VALUE_TYPE_u32,
@@ -352,6 +353,12 @@ extern "C" SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version,
                                     SCS_TELEMETRY_CHANNEL_FLAG_none, OnElectric, nullptr);
             p->register_for_channel(SCS_TELEMETRY_CHANNEL_local_scale, SCS_U32_NIL, SCS_VALUE_TYPE_float,
                                     SCS_TELEMETRY_CHANNEL_FLAG_none, OnTimeScale, nullptr);
+            // bus job channels (telemetry 1.20, ETS2 1.61): the result tells whether this game version has them
+            for (const char* ch : {"bus.stages.count", "bus.stages.current"}) {
+                const scs_result_t r = p->register_for_channel(ch, SCS_U32_NIL, SCS_VALUE_TYPE_u32, SCS_TELEMETRY_CHANNEL_FLAG_none,
+                                                               OnBusStages, nullptr);
+                ep::Logf("channel %s: %s (%d)", ch, r == SCS_RESULT_ok ? "registered" : "not available", static_cast<int>(r));
+            }
         }
     } catch (...) {
         ep::Logf("exception during init");

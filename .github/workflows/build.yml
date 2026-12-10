@@ -1,0 +1,61 @@
+name: Build
+
+# Both builds of the plugin on every push/PR:
+#   windows-msvc  - the Windows build (MSVC, Windows media controls), like build.bat. Keeps the fork building on Windows.
+#   linux-mingw   - the Linux/Proton build (llvm-mingw cross compiler, MPRIS bridge), like linux/install.sh.
+# Each uploads its CoachNowPlaying.dll as an artifact for testing.
+
+on:
+  push:
+    branches: [linux, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Configure (Visual Studio, x64)
+        run: cmake -S . -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: CoachNowPlaying-windows
+          path: build/Release/CoachNowPlaying.dll
+          if-no-files-found: error
+
+  linux-mingw:
+    runs-on: ubuntu-latest
+    env:
+      LLVM_MINGW: llvm-mingw-20260922-ucrt-ubuntu-22.04-x86_64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install llvm-mingw (pinned, SHA-256 verified)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLo llvm-mingw.tar.xz "https://github.com/mstorsjo/llvm-mingw/releases/download/20260922/$LLVM_MINGW.tar.xz"
+          echo "bb7bb7654b33d5aa8712acb837c963b2e0c56352560c76105270a3268c665c21  llvm-mingw.tar.xz" | sha256sum -c -
+          tar -xJf llvm-mingw.tar.xz
+      - name: Configure
+        run: >
+          cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_TOOLCHAIN_FILE=linux/toolchain-llvm-mingw.cmake -DLLVM_MINGW="$RUNNER_TEMP/$LLVM_MINGW"
+      - name: Build
+        run: cmake --build build-linux
+      - name: Check the bridge scripts
+        run: python3 -m py_compile linux/coach-mpris-bridge.py linux/yamnet_cls.py tools/*.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: CoachNowPlaying-linux
+          path: build-linux/CoachNowPlaying.dll
+          if-no-files-found: error

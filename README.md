@@ -9,17 +9,24 @@ Optional ETS2 plugin for the Steam Workshop mod **"CarPlay-Style Infotainment fo
 - **Music page** and **"now playing" bar** on the map page for the in-game radio (song, artist, cover, station logo).
   The bar only shows while the radio plays.
 - **Arrival time as a real clock time** – the game's own field shows the remaining travel time ("25:08");
-  the plugin shows e.g. `22:52 +1` (tomorrow).
+  the plugin shows e.g. `22:52 +1` (tomorrow). On bus lines this is the arrival at the final stop.
+- **Next stop** (bus lines, CarPlay mod 0.8.2+): a second chip under the arrival time with the name of the next stop and
+  the arrival time there. The game's navigation leads to the final stop, so this time is estimated from the timetable.
 - **Speed limit digits** on the sign, read from the telemetry.
 - **Passenger TV** (MAN Lion's Coach): destination, arrival time, remaining distance, clock, progress bar and
   "Next stop" shortly before arrival, on the TV at the front ceiling - in the language of the game with English
   below (40 languages).
-- **Arrival announcement** in coaches: about 5 minutes before the destination a soft chime and a natural voice
-  announce the destination in the **language of the game** ("Ladies and gentlemen, we will arrive in …"), sounding like
+- **Announcements** in coaches: about 5 minutes before **every stop of a bus line** (and before the destination) a
+  soft chime and a natural voice announce the stop by name in the **language of the game** ("… our next stop:
+  Tekirdağ", "Ladies and gentlemen, we will arrive in Istanbul …"), sounding like
   the driver at the microphone. Uses [Piper](https://github.com/rhasspy/piper) (offline) with one voice per language:
   bg, ca, cs, da, de, el, en (UK/US), es (ES/Latin America), et, eu, fi, fr, hu, it, ka, ko, lv, nl (NL/BE), no, pl,
   pt (PT/BR), ro, ru, sk, sl, sr, sv, tr, uk, vi, zh. For Galician, Croatian, Japanese, Lithuanian and Macedonian the
   Windows voice of that language is used if installed, else English.
+  Optionally in the **language of the country** the bus drives to, or **two languages** (local + yours, like real
+  coaches: "Nächster Halt: München … Next stop: Munich"), each naming the city the way that language does.
+- **Local city names** on the passenger TV and the CarPlay screen when the game's option to translate city names is
+  off (the game's telemetry always sends translated names).
 - **Start-up animation** on the CarPlay screen (mod 0.7.0 or newer): when the bus is switched on (not when the
   screen comes back from the black OFF page), four dots circle and merge into the ROADWORKS logo before the page shows.
 - **Number plate on the rear luggage box** (mod "Rear Luggage Box for MAN Lion's Coach"): the game only shows the plate
@@ -53,8 +60,12 @@ sent to iTunes Search, Deezer and radio-browser.info to find covers / logos. Set
 No accounts, no tracking.
 
 Announcements: section `[announce]` – `enabled` (1/0), `minutes` (real minutes before arrival, default 5), `volume`
-(0..100), `language` (`auto` = language of the game; or codes such as `fr`, `pt_br`; several with commas,
-e.g. `auto,en` = first in the game's language, then in English). Only the voices in `CoachNowPlaying_piper\voice` are
+(0..200, default 100; above 100 louder with a soft limiter), `language` (`auto` = language of the game; or codes such as `fr`, `pt_br`; several with commas,
+e.g. `auto,en` = first in the game's language, then in English; `local` = the language of the country of the next stop
+or destination; `dual` = `local,auto`: in the local language, then in the game's, once where both are the same). Each
+announcement names the city in its own language ("München" in German, "Munich" in English), from the game's own city
+names. Countries whose language has no announcement text (Iceland, Albania, Kosovo) and cities of map mods are
+announced in the game's language only. Only the voices in `CoachNowPlaying_piper\voice` are
 needed for the languages you use - the others can be deleted (about 60 MB each). The sound plays through Windows, not
 through the game's volume settings.
 
@@ -88,9 +99,13 @@ Ansagen, Deutsch und Englisch). Für andere Sprachen zusätzlich `CoachNowPlayin
 
 **Bringt:** Musik-Seite und „Läuft gerade“-Leiste fürs Ingame-Radio (nur sichtbar, wenn das Radio läuft), echte Ankunftsuhrzeit statt Restzeit,
 Tempolimit-Zahl im Schild, Live-Fahrgastanzeige auf dem Fernseher im MAN Lion's Coach (Ziel, Ankunft, Fortschritt,
-„Nächster Halt“) und eine Ansage etwa 5 Minuten vor dem Ziel mit Gong und natürlicher Stimme in der Sprache des Spiels
+„Nächster Halt“) eine zweite Ankunftskarte „Nächster Halt“ bei Bus-Linien (ab Mod 0.8.2) und eine Ansage etwa 5 Minuten vor jeder
+Haltestelle und dem Ziel mit Ortsnamen, Gong und natürlicher Stimme in der Sprache des Spiels
 (Piper, offline, 34 Sprachen). Einstellungen unter `[announce]` in der INI (an/aus, Minuten, Lautstärke, `language` –
-z. B. `auto,en` für erst Spielsprache, dann Englisch). Dazu eine Startanimation auf dem
+z. B. `auto,en` für erst Spielsprache, dann Englisch; `local` = Sprache des Landes der nächsten Haltestelle; `dual` =
+`local,auto`, also wie in echten Reisebussen erst in der Landessprache, dann in der Spielsprache, jeweils mit dem Ortsnamen
+dieser Sprache: „München“ / „Munich“). Ist im Spiel „Städtenamen übersetzen“ aus, zeigen Fernseher und CarPlay die
+Ortsnamen in der Landessprache. Dazu eine Startanimation auf dem
 CarPlay-Bildschirm (ab Mod 0.7.0), wenn der Bus eingeschaltet wird (nicht mehr, wenn das Display von der schwarzen Seite wieder
 angeht). Mit der Mod „Rear Luggage Box for MAN Lion's Coach“ zeichnet das Plugin außerdem das Kennzeichen des Busses auf
 die Heckbox (das Spiel zeigt es nur am Bus selbst).

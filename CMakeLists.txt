@@ -46,6 +46,8 @@ add_library(CoachNowPlaying SHARED
     src/passenger.cpp
     src/announce_text.cpp
     src/tv_text.cpp
+    src/bus_job.cpp
+    src/city_names.cpp
     src/boot_anim.cpp
     src/plate.cpp
     src/exports.def)
