@@ -53,4 +53,9 @@ jobs:
             echo "No base commit (new branch); skipping."
             exit 0
           fi
+          # After a force push the old head is no longer in the history: scan the pushed commit alone.
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "Base $BASE not in history (force push); scanning HEAD only."
+            BASE="HEAD~1"
+          fi
           gitleaks git . --redact --no-banner --log-opts="$BASE..HEAD"
