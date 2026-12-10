@@ -2,8 +2,18 @@
 # LLVM_MINGW defaults to ~/.local/opt/llvm-mingw-*; override with -DLLVM_MINGW=/path.
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)
-if(NOT LLVM_MINGW)
+# CMake reads this file again inside its try_compile test projects, which do not get -D cache variables: pass
+# LLVM_MINGW on to them (and through the environment, for CMake versions that skip the platform variables).
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES LLVM_MINGW)
+if(LLVM_MINGW)
+    set(ENV{CNP_LLVM_MINGW} "${LLVM_MINGW}")
+elseif(DEFINED ENV{CNP_LLVM_MINGW})
+    set(LLVM_MINGW "$ENV{CNP_LLVM_MINGW}")
+else()
     file(GLOB _cands "$ENV{HOME}/.local/opt/llvm-mingw-*")
+    if(NOT _cands)
+        message(FATAL_ERROR "llvm-mingw not found in ~/.local/opt/llvm-mingw-*; pass -DLLVM_MINGW=/path/to/llvm-mingw")
+    endif()
     list(GET _cands 0 LLVM_MINGW)
 endif()
 set(CMAKE_C_COMPILER   "${LLVM_MINGW}/bin/x86_64-w64-mingw32-clang")
