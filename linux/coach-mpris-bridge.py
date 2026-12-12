@@ -125,7 +125,9 @@ def is_local_radio(p):
     md = p.get("Metadata") or {}
     url = str(md.get("xesam:url") or "")
     host = urllib.parse.urlsplit(LOCAL_RADIO).netloc
-    return (host and host in url) or str(md.get("xesam:title") or "").startswith("ETS2/ATS Local Radio")
+    # Exact host:port, not a substring: any web page could put "127.0.0.1:8330" somewhere in its own address.
+    return (host and urllib.parse.urlsplit(url).netloc == host) or \
+        str(md.get("xesam:title") or "").startswith("ETS2/ATS Local Radio")
 
 
 def pick(filter_text):
@@ -612,7 +614,15 @@ class LocalRadioSong:
         either as JSON ({"imageUrl": ...}) or as a bare image address."""
         try:
             req = urllib.request.Request(url, headers={"Icy-MetaData": "1", "User-Agent": "VLC/3.0.20 LibVLC/3.0.20"})
-            with urllib.request.urlopen(req, timeout=8) as r:
+            # The address comes from the browser (whatever the page plays), so only the Local Radio server itself
+            # may be local; anything else must be public, checked again on the connected address and every redirect.
+            if urllib.parse.urlsplit(url).netloc == urllib.parse.urlsplit(LOCAL_RADIO).netloc:
+                opener = urllib.request.urlopen
+            elif public_host(url):
+                opener = _public_opener.open
+            else:
+                return "", None
+            with opener(req, timeout=8) as r:
                 metaint = int(r.headers.get("icy-metaint") or 0)
                 if not metaint or metaint > 256 * 1024:
                     return "", None
