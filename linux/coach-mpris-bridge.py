@@ -821,7 +821,9 @@ def snapshot(filter_text):
         if song and int(time.time() // ROTATE_SECONDS) % 2 == 0:
             artist, title, cover_url = song
             cover = cover_url or logo
-        lines = {"app": "ETS2 Local Radio", "title": title, "artist": artist, "album": station,
+        # The plugin prints this name on the screen: say ATS in ATS (game from Local Radio's telemetry, cached 2 s).
+        app = "ATS Local Radio" if truck_position()[1] == "america" else "ETS2 Local Radio"
+        lines = {"app": app, "title": title, "artist": artist, "album": station,
                  "duration": "0", "position": "0"}
     else:
         length = (md.get("mpris:length") or 0) / 1e6
