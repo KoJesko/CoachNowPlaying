@@ -192,14 +192,7 @@ bool ImageDimensions(const std::vector<uint8_t>& b, uint32_t& w, uint32_t& h) {
 
 bool ImageSizeAllowed(const std::vector<uint8_t>& b) {
     uint32_t w = 0, h = 0;
-    if (ImageDimensions(b, w, h)) return w > 0 && h > 0 && w <= kMaxImageSide && h <= kMaxImageSide;
-    // A known format whose header could not be read is refused; anything else is left to the decoder.
-    const uint8_t* p = b.data();
-    const size_t n = b.size();
-    const bool known = (n >= 4 && (memcmp(p, kPng, 4) == 0 || memcmp(p, "GIF8", 4) == 0 || memcmp(p, "RIFF", 4) == 0 ||
-                                   (p[0] == 0 && p[1] == 0 && p[2] == 1 && p[3] == 0))) ||
-                       (n >= 2 && ((p[0] == 0xFF && p[1] == 0xD8) || (p[0] == 'B' && p[1] == 'M')));
-    return !known;
+    return ImageDimensions(b, w, h) && w > 0 && h > 0 && w <= kMaxImageSide && h <= kMaxImageSide;
 }
 
 }  // namespace ep
