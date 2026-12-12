@@ -49,7 +49,10 @@ bool IsPublicAddress(const sockaddr* sa) {
     if (b[0] == 0xfe && (b[1] & 0xc0) == 0xc0) return false; // fec0::/10 old site-local
     if (b[0] == 0xff) return false;                          // multicast
     if (b[0] == 0x20 && b[1] == 0x02) return false;          // 2002::/16 6to4 can wrap a private IPv4
-    if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b) return false;  // 64:ff9b::/96 NAT64
+    if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b) return false;  // 64:ff9b::/32: NAT64 (also /48 local)
+    if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return false;  // 2001::/32 Teredo wraps an IPv4
+    static const uint8_t kSiit[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0};
+    if (memcmp(b, kSiit, 12) == 0) return false;             // ::ffff:0:a.b.c.d (SIIT) wraps an IPv4
     return true;
 }
 
@@ -94,13 +97,16 @@ bool GetOnce(const std::wstring& url, std::vector<uint8_t>& body, int timeoutMs,
         }
     }
 
-    Handle session(WinHttpOpen(L"EtsNowPlaying/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                               WINHTTP_NO_PROXY_BYPASS, 0));
-    if (!session.h) {
+    // publicOnly goes direct, without the system proxy: the address checked after connecting (below) is then the
+    // server's own, not the proxy's.
+    Handle session(WinHttpOpen(L"EtsNowPlaying/1.0",
+                               publicOnly ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    if (!session.h && !publicOnly) {
         session.h = WinHttpOpen(L"EtsNowPlaying/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                 WINHTTP_NO_PROXY_BYPASS, 0);
-        if (!session.h) return false;
     }
+    if (!session.h) return false;
     WinHttpSetTimeouts(session.h, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
 
     Handle connection(WinHttpConnect(session.h, host, uc.nPort, 0));
@@ -121,7 +127,8 @@ bool GetOnce(const std::wstring& url, std::vector<uint8_t>& body, int timeoutMs,
     if (publicOnly) {
         // The host was vetted before connecting, but WinHTTP resolves it again itself, so a DNS answer that
         // changes in between (rebinding) could still land on a LAN address. Check where the request actually
-        // went and drop the response if that isn't public. Behind a proxy this is the proxy's address.
+        // went and drop the response if that isn't public. (The GET itself has been sent by then: rebinding can still
+        // reach a LAN host blindly, but nothing it answers is used.)
         WINHTTP_CONNECTION_INFO ci{};
         ci.cbSize = sizeof(ci);
         DWORD ciSize = sizeof(ci);
