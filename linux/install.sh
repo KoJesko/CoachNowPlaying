@@ -61,7 +61,7 @@ fi
 # Atomic swap: a running game keeps its loaded copy (overwriting a loaded DLL in place can crash it).
 cp "$DLL" "$P/.CoachNowPlaying.dll.new" && mv -f "$P/.CoachNowPlaying.dll.new" "$P/CoachNowPlaying.dll"
 echo "==> plugin: $P/CoachNowPlaying.dll"
-[[ -d "$P/CoachNowPlaying_piper" ]] || echo "    note: copy CoachNowPlaying_piper/ from the release ZIP too if you want the voice announcements"
+[[ -d "$P/CoachNowPlaying_piper" ]] || echo "    note: for the voice announcements run $HERE/get-piper.sh (add languages: get-piper.sh fr pl, --list)"
 
 # 3. Talk detection (optional): YAMNet speech/music model in a private Python environment.
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/$NAME"
