@@ -8,3 +8,6 @@ build/
 .vscode/
 state.ini
 dev/
+build-linux/
+__pycache__/
+*.pyc

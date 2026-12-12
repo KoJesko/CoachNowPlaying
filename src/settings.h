@@ -1,4 +1,14 @@
 #pragma once
+// Default [media] app_filter. Windows: Spotify, read from the Windows media controls. Linux (Proton) build: any
+// player, because there the source is whatever the system plays (Local Radio in the browser, Spotify, ...), see
+// media_mpris.cpp.
+#ifdef _MSC_VER
+#define ETSNP_DEFAULT_APP_FILTER "spotify"
+#define ETSNP_DEFAULT_APP_FILTER_W L"spotify"
+#else
+#define ETSNP_DEFAULT_APP_FILTER ""
+#define ETSNP_DEFAULT_APP_FILTER_W L""
+#endif
 #include "common.h"
 
 namespace ep {
@@ -6,7 +16,7 @@ namespace ep {
 // User settings from <plugin folder>\EtsNowPlaying.ini. Missing keys are added with their defaults.
 struct Settings {
     bool flipVertical = true;       // [screen] flip_vertical: the game samples the screen texture upside down
-    std::string appFilter = "spotify";  // [media] app_filter: only show media from apps containing this text ("" = any)
+    std::string appFilter = ETSNP_DEFAULT_APP_FILTER;  // [media] app_filter: only show media from apps containing this text ("" = any)
     bool coverLookup = true;        // [radio] cover_lookup: look up song covers for radio titles on iTunes
     bool logoOnly = false;          // [radio] cover_mode=logo: always the station logo (or your own picture), never a song cover
     int radioStaleMs = 2500;        // [radio] pause_after_ms: no stream data for this long = radio paused

@@ -16,6 +16,9 @@
   <a href="https://github.com/jxhnch/EtsNowPlaying/releases/latest/download/EtsNowPlaying.dll"><img src="https://img.shields.io/badge/Download-EtsNowPlaying.dll-c9484f?style=for-the-badge" alt="Download EtsNowPlaying.dll"></a>
 </p>
 
+> [!NOTE]
+> **🐧 Linux (Proton):** this fork's `linux` branch adds a Linux build. The player page shows whatever your system plays (Spotify, a browser tab, [ETS2/ATS Local Radio](https://github.com/KoJesko/ets2-local-radio)). See **[linux/README.md](linux/README.md)**.
+
 <p align="center">
   <b>English</b> · <a href="README.de.md">Deutsch</a>
 </p>

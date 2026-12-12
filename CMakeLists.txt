@@ -13,6 +13,14 @@ add_library(minhook STATIC
     third_party/minhook/src/hde/hde64.c)
 target_include_directories(minhook PUBLIC third_party/minhook/include)
 
+# Windows builds read the Windows media controls (media.cpp, WinRT). The Linux/Proton build (mingw / llvm-mingw)
+# asks the native helper linux/coach-mpris-bridge.py instead, because Wine has no media controls.
+if(MSVC)
+    set(ETSNP_MEDIA_SOURCE src/media.cpp)
+else()
+    set(ETSNP_MEDIA_SOURCE src/media_mpris.cpp)
+endif()
+
 add_library(EtsNowPlaying SHARED
     src/plugin.cpp
     src/log.cpp
@@ -27,7 +35,7 @@ add_library(EtsNowPlaying SHARED
     src/radio_tracker.cpp
     src/extra_sources.cpp
     src/station_db.cpp
-    src/media.cpp
+    ${ETSNP_MEDIA_SOURCE}
     src/settings.cpp
     src/text_util.cpp
     src/http.cpp
@@ -39,6 +47,14 @@ set_target_properties(EtsNowPlaying PROPERTIES PREFIX "")
 target_include_directories(EtsNowPlaying PRIVATE src third_party/scssdk/include)
 target_compile_definitions(EtsNowPlaying PRIVATE
     WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
-target_compile_options(EtsNowPlaying PRIVATE /utf-8 /EHsc /permissive- /W3)
-target_link_libraries(EtsNowPlaying PRIVATE
-    minhook d3d11 dxgi d2d1 dwrite windowscodecs winhttp ws2_32 windowsapp shell32 ole32)
+if(MSVC)
+    target_compile_options(EtsNowPlaying PRIVATE /utf-8 /EHsc /permissive- /W3)
+    target_link_libraries(EtsNowPlaying PRIVATE
+        minhook d3d11 dxgi d2d1 dwrite windowscodecs winhttp ws2_32 windowsapp shell32 ole32)
+else()
+    target_compile_options(EtsNowPlaying PRIVATE -finput-charset=UTF-8 -fexceptions -fms-extensions -Wall -Wno-unused-function)
+    # Fully static runtime: the game folder has no libc++/libunwind/winpthread DLLs.
+    target_link_options(EtsNowPlaying PRIVATE -static -static-libgcc -static-libstdc++ -s)
+    target_link_libraries(EtsNowPlaying PRIVATE
+        minhook d3d11 dxgi d2d1 dwrite windowscodecs winhttp ws2_32 shell32 ole32 oleaut32 uuid)
+endif()
