@@ -5,18 +5,18 @@ Windows. The difference is the player side: on Windows the plugin reads the Wind
 doesn't have, so under Linux the "Spotify and other players" page stayed empty.
 
 This build swaps that one part (`src/media_mpris.cpp` instead of `src/media.cpp`) for the native helper
-**`coach-mpris-bridge`** from the [Linux build of CoachNowPlaying](https://github.com/KoJesko/CoachNowPlaying/tree/linux).
-It reads the "now playing" info of your Linux desktop (MPRIS):
+**`coach-mpris-bridge`**, which lives in the [Linux port of Local Radio](https://github.com/KoJesko/ets2-local-radio/tree/linux/linux/bridge)
+(`linux/bridge/`). It reads the "now playing" info of your Linux desktop (MPRIS):
 
 - **Any player:** Spotify, VLC, a YouTube tab, … Title, artist, cover, progress bar and the ⏮ ⏯ ⏭ buttons work.
 - **[ETS2/ATS Local Radio](https://github.com/KoJesko/ets2-local-radio)** (Linux port): station name and logo, and the
   song from the stream's own title or, when the station doesn't send one, from [SongRec](https://github.com/marin-m/SongRec)
-  (Shazam) on ~12 s of the browser's audio. ⏮ ⏭ switch the station.
+  (Shazam) on ~12 s of the browser's audio. ⏮ ⏭ switch the station. In ATS the source reads "ATS Local Radio".
 
 The in-game radio still wins: radio on shows the radio, radio off shows what your system plays.
 
-It's the **same bridge** (same service, port and protocol) as CoachNowPlaying's Linux build. If that's installed
-already, EtsNowPlaying uses the running service as it is. See its
+It's the **same bridge** (same service, port and protocol) that CoachNowPlaying's Linux build uses. If that's installed
+already, EtsNowPlaying uses the running service as it is. See CoachNowPlaying's
 [README](https://github.com/KoJesko/CoachNowPlaying/blob/linux/linux/README.md) for what the bridge shows for Local Radio.
 
 ## Install
@@ -36,6 +36,10 @@ The installer:
    `EtsNowPlaying.dll` from the Linux release into `linux/` first.
 2. **Copies it** into `bin/win_x64/plugins/` of **ETS2 and ATS** (each one it finds), backing up an existing build.
 3. **Starts the bridge** as a systemd user service at login (talk detection with YAMNet is optional, `NO_YAMNET=1`).
+   It uses the bridge from your clone of [Local Radio's Linux port](https://github.com/KoJesko/ets2-local-radio/tree/linux)
+   (found through its `ets2-local-radio` launcher, `~/ets2-local-radio` or `~/GitHub/ets2-local-radio`; or set
+   `BRIDGE_DIR`). Without a clone it downloads the bridge from that repo's `linux-v1.1.0` release and checks it against
+   a pinned SHA-256.
 
 Don't load EtsNowPlaying together with other plugins that change the GPS screen (CoachNowPlaying,
 PrismTextureStreamer): they'd get in each other's way.
@@ -72,8 +76,9 @@ controls and `app_filter=spotify`.
 
 ## Credits
 
-[EtsNowPlaying](https://github.com/jxhnch/EtsNowPlaying) by jxhnch (MIT). The bridge and the MPRIS backend come from
-the Linux build of [CoachNowPlaying](https://github.com/KoJesko/CoachNowPlaying/tree/linux). Local Radio:
+[EtsNowPlaying](https://github.com/jxhnch/EtsNowPlaying) by jxhnch (MIT). The MPRIS backend and the hardening of covers,
+logos and song text come from the Linux build of [CoachNowPlaying](https://github.com/KoJesko/CoachNowPlaying/tree/linux);
+the bridge from the [Linux port of Local Radio](https://github.com/KoJesko/ets2-local-radio/tree/linux/linux/bridge). Local Radio:
 [Koenvh1/ets2-local-radio](https://github.com/Koenvh1/ets2-local-radio) (MPL-2.0), Linux port
 [KoJesko/ets2-local-radio](https://github.com/KoJesko/ets2-local-radio). Song recognition:
 [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0, used as a separate program).

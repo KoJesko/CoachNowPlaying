@@ -2,11 +2,11 @@
 //
 // The Windows build reads the Windows media controls (SMTC, see media.cpp). Wine does not implement SMTC, so under
 // Proton the music page never had anything to show. This backend asks the small native helper
-// `coach-mpris-bridge` (linux/coach-mpris-bridge.py) instead. The helper reads MPRIS, the standard "now playing"
+// `coach-mpris-bridge` (in the Linux port of Local Radio: KoJesko/ets2-local-radio, linux/bridge/) instead. The helper reads MPRIS, the standard "now playing"
 // interface of Linux desktops, so whatever plays on the system shows up: Spotify, a browser tab (e.g. ETS2 Local
 // Radio), a video player...
 //
-// The bridge is the same one CoachNowPlaying's Linux build uses, so one service serves either plugin.
+// CoachNowPlaying's Linux build uses the same bridge, so one service serves either plugin.
 //
 // Protocol (plain HTTP on 127.0.0.1, port from CNP_BRIDGE_PORT or 8332):
 //   GET /nowplaying?filter=<app_filter>   -> "key=value" lines: has, app, title, artist, album, playing,

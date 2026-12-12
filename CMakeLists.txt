@@ -14,7 +14,7 @@ add_library(minhook STATIC
 target_include_directories(minhook PUBLIC third_party/minhook/include)
 
 # Windows builds read the Windows media controls (media.cpp, WinRT). The Linux/Proton build (mingw / llvm-mingw)
-# asks the native helper linux/coach-mpris-bridge.py instead, because Wine has no media controls.
+# asks the native helper coach-mpris-bridge instead (KoJesko/ets2-local-radio, linux/bridge/), because Wine has no media controls.
 if(MSVC)
     set(ETSNP_MEDIA_SOURCE src/media.cpp)
 else()
