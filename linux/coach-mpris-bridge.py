@@ -147,9 +147,10 @@ def pick(filter_text):
 
 
 def clean(s):
+    """One line of text: control characters (the protocol is one key=value per line) become spaces."""
     if isinstance(s, (list, tuple)):
         s = ", ".join(str(x) for x in s if x)
-    return str(s or "").replace("\r", " ").replace("\n", " ").strip()
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(s or "")).strip()
 
 
 # --------------------------------------------------------------------------- Local Radio
@@ -612,7 +613,10 @@ class LocalRadioSong:
         either as JSON ({"imageUrl": ...}) or as a bare image address."""
         try:
             req = urllib.request.Request(url, headers={"Icy-MetaData": "1", "User-Agent": "VLC/3.0.20 LibVLC/3.0.20"})
-            with urllib.request.urlopen(req, timeout=8) as r:
+            # The address comes from the player's metadata, which a web page can set: public hosts only (checked on
+            # connect and on every redirect), except Local Radio's own server.
+            local = urllib.parse.urlsplit(url).netloc == urllib.parse.urlsplit(LOCAL_RADIO).netloc
+            with (urllib.request.urlopen if local else _public_opener.open)(req, timeout=8) as r:
                 metaint = int(r.headers.get("icy-metaint") or 0)
                 if not metaint or metaint > 256 * 1024:
                     return "", None
@@ -731,7 +735,11 @@ def _load_image(src):
             path = urllib.parse.unquote(urllib.parse.urlparse(src).path)
         elif src.startswith("data:"):
             header, _, data = src.partition(",")
-            return base64.b64decode(data) if ";base64" in header else urllib.parse.unquote_to_bytes(data)
+            if len(data) > MAX_COVER * 4 // 3 + 4:  # base64 of MAX_COVER bytes; percent-encoding is longer still
+                log("cover: refusing a data: URL over the size limit")
+                return None
+            data = base64.b64decode(data) if ";base64" in header else urllib.parse.unquote_to_bytes(data)
+            return data if len(data) <= MAX_COVER else None
         elif src.startswith(("http://", "https://")):
             if not public_host(src):
                 log(f"cover: refusing artwork on a non-public address: {src[:80]}")
@@ -744,15 +752,17 @@ def _load_image(src):
         if not allowed_file(path):
             log(f"cover: refusing file outside the artwork folders: {path[:80]}")
             return None
+        path = os.path.realpath(path)  # the file that was checked, even if a link is swapped in between
+        if os.path.getsize(path) > MAX_COVER:
+            return None
         if path.lower().endswith(".svg"):
             if not shutil.which("rsvg-convert"):
                 return None
-            return subprocess.run(["rsvg-convert", "-w", "256", "-f", "png", path], capture_output=True,
-                                  timeout=10).stdout or None
-        if os.path.getsize(path) > MAX_COVER:
-            return None
+            png = subprocess.run(["rsvg-convert", "-w", "256", "-f", "png", path], capture_output=True,
+                                 timeout=10).stdout
+            return png if png and len(png) <= MAX_COVER else None
         with open(path, "rb") as f:
-            return f.read()
+            return f.read(MAX_COVER + 1)[:MAX_COVER]
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         log(f"cover: {str(src)[:80]}: {e}")
     return None

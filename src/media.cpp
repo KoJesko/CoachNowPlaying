@@ -2,6 +2,7 @@
 
 #include "log.h"
 #include "settings.h"
+#include "untrusted.h"
 
 #include <unknwn.h>
 #include <winrt/Windows.Foundation.h>
@@ -139,10 +140,10 @@ void Run() {
                     auto tl = session.GetTimelineProperties();
 
                     next.hasSession = true;
-                    next.app = Utf8(session.SourceAppUserModelId());
-                    next.title = Utf8(props.Title());
-                    next.artist = Utf8(props.Artist());
-                    next.album = Utf8(props.AlbumTitle());
+                    next.app = CleanDisplayText(Utf8(session.SourceAppUserModelId()));
+                    next.title = CleanDisplayText(Utf8(props.Title()));
+                    next.artist = CleanDisplayText(Utf8(props.Artist()));
+                    next.album = CleanDisplayText(Utf8(props.AlbumTitle()));
                     next.playing = info.PlaybackStatus() == Status::Playing;
                     if (holdPlaying) {
                         if (next.playing == heldValue || std::chrono::steady_clock::now() > holdUntil) holdPlaying = false;
