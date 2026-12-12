@@ -726,9 +726,17 @@ void Renderer::DrawTrip() {
         swprintf(buf, 64, L"No route");
     }
     Text(buf, x0, 206, w, 44, 32, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.88f));
-    if (!pax.destination.empty()) {
-        Text(pax.source.empty() ? L"Destination" : L"Next stop", x0, 270, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL,
-             Rgb(1, 1, 1, 0.65f));
+    // Bus line before its final stop: the next stop with its own (estimated) arrival; the arrival above and the
+    // remaining distance lead to the final stop, which the label names. Otherwise the job's destination.
+    std::wstring stop, stopEta, stopPlus;
+    EtaNextStopText(stop, stopEta, stopPlus);
+    if (!stop.empty()) {
+        std::wstring label = L"Next stop \u00B7 " + stopEta + (stopPlus.empty() ? L"" : L" " + stopPlus);
+        if (!pax.destination.empty()) label += L" \u00B7 line to " + pax.destination;
+        Text(label, x0, 270, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.65f));
+        Text(stop, x0, 300, w, 50, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
+    } else if (!pax.destination.empty()) {
+        Text(L"Destination", x0, 270, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.65f));
         Text(pax.destination, x0, 300, w, 50, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
     }
     if (pax.progress >= 0) {

@@ -50,6 +50,9 @@ struct TripInfo {
 TripInfo EtaGetTrip();
 // Arrival as a clock time ("22:52", suffix "+1" on a later day), or "--:--" without a route.
 void EtaArrivalText(std::wstring& main, std::wstring& suffix);
+// Bus line, before its final stop: the next stop's name and its estimated arrival ("22:40", "+1"). All empty
+// without a bus job or on the last leg (then the arrival above already is the stop's).
+void EtaNextStopText(std::wstring& name, std::wstring& main, std::wstring& suffix);
 // Last time the electrics were switched off (GetTickCount64), 0 = never.
 unsigned long long EtaElectricOffTick();
 // Telemetry config truck license.plate / license.plate.country.id: drawn on the rear luggage box placeholder.
