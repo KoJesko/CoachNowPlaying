@@ -8,7 +8,10 @@ it shows **whatever your system is playing**, including songs on **[ETS2/ATS Loc
 
 On Windows, the music page reads the Windows media controls. Wine/Proton doesn't have those, so under Linux the page
 stayed empty. This build swaps that one part (`src/media_mpris.cpp` instead of `src/media.cpp`) for a small native
-helper, **`coach-mpris-bridge`**, which reads the "now playing" info of your Linux desktop (MPRIS):
+helper, **`coach-mpris-bridge`**, which reads the "now playing" info of your Linux desktop (MPRIS). The bridge lives in
+the [Linux port of Local Radio](https://github.com/KoJesko/ets2-local-radio/tree/linux/linux/bridge) (`linux/bridge/`)
+and is shared with the [Linux build of EtsNowPlaying](https://github.com/KoJesko/EtsNowPlaying/tree/linux) (the same for
+trucks, ETS2 and ATS):
 
 - **Any player:** Spotify, VLC, a YouTube tab, … The title, artist, cover, progress bar and the play/pause/next/previous
   buttons all work.
@@ -69,7 +72,10 @@ The installer:
 1. **Builds the DLL** if [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) is in `~/.local/opt/`. Otherwise, put
    `CoachNowPlaying.dll` from the Linux release into `linux/` first.
 2. **Copies it** into `bin/win_x64/plugins/`, backing up an existing Windows build.
-3. **Starts the bridge** as a systemd user service at login.
+3. **Starts the bridge** as a systemd user service at login. It uses the bridge from your clone of
+   [Local Radio's Linux port](https://github.com/KoJesko/ets2-local-radio/tree/linux) (found through its
+   `ets2-local-radio` launcher, `~/ets2-local-radio` or `~/GitHub/ets2-local-radio`; or set `BRIDGE_DIR`). Without a
+   clone it downloads the bridge from that repo's `linux-v1.1.0` release and checks it against a pinned SHA-256.
 
 Copy the `CoachNowPlaying_piper` folder from the upstream release ZIP too if you want the voice announcements.
 
@@ -155,9 +161,10 @@ cmake --build build-linux
 
 The Windows (MSVC) build is unchanged. `build.bat` still produces the original SMTC version.
 
-## Roadmap
+## Trucks
 
-- **Truck version:** the same now-playing source (system audio + Local Radio) for trucks, not just coaches.
+The same now-playing source (system audio + Local Radio) on a truck's GPS screen, in ETS2 and ATS:
+the [Linux build of EtsNowPlaying](https://github.com/KoJesko/EtsNowPlaying/tree/linux). Don't load both plugins at once.
 
 ## Credits
 

@@ -52,8 +52,8 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE=linux/toolchain-llvm-mingw.cmake -DLLVM_MINGW="$RUNNER_TEMP/$LLVM_MINGW"
       - name: Build
         run: cmake --build build-linux
-      - name: Check the bridge scripts
-        run: python3 -m py_compile linux/coach-mpris-bridge.py linux/yamnet_cls.py tools/*.py
+      - name: Check the Python tools
+        run: python3 -m py_compile tools/*.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: CoachNowPlaying-linux
