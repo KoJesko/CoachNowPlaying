@@ -57,7 +57,9 @@ bool IsPublicAddress(const sockaddr* sa) {
 }
 
 // True only when every address `host` resolves to is public. Fails closed: unresolvable means no.
-bool HostIsPublic(const wchar_t* host) {
+// `pinned` gets one of those addresses as text (IPv4 preferred), for connecting to exactly what was checked.
+bool HostIsPublic(const wchar_t* host, std::wstring& pinned) {
+    pinned.clear();
     static const bool wsaReady = [] {
         WSADATA d;
         return WSAStartup(MAKEWORD(2, 2), &d) == 0;
@@ -69,9 +71,17 @@ bool HostIsPublic(const wchar_t* host) {
     ADDRINFOW* res = nullptr;
     if (GetAddrInfoW(host, nullptr, &hints, &res) != 0 || !res) return false;
     bool ok = true;
-    for (ADDRINFOW* a = res; a && ok; a = a->ai_next) ok = IsPublicAddress(a->ai_addr);
+    const ADDRINFOW* pick = nullptr;
+    for (ADDRINFOW* a = res; a && ok; a = a->ai_next) {
+        ok = IsPublicAddress(a->ai_addr);
+        if (ok && (!pick || (pick->ai_family != AF_INET && a->ai_family == AF_INET))) pick = a;
+    }
+    wchar_t text[NI_MAXHOST] = {};
+    if (ok && pick &&
+        GetNameInfoW(pick->ai_addr, static_cast<socklen_t>(pick->ai_addrlen), text, NI_MAXHOST, nullptr, 0, NI_NUMERICHOST) == 0)
+        pinned = text;  // IPv6 without brackets, the form WinHttpConnect takes
     FreeAddrInfoW(res);
-    return ok;
+    return ok && !pinned.empty();
 }
 
 // Single request. With `publicOnly`, WinHTTP's own redirect handling is off and a 3xx hands its
@@ -89,12 +99,19 @@ bool GetOnce(const std::wstring& url, std::vector<uint8_t>& body, int timeoutMs,
     uc.lpszUrlPath = path;
     uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &uc)) return false;
+    std::wstring connectTo = host;
     if (publicOnly) {
         if (uc.nScheme != INTERNET_SCHEME_HTTP && uc.nScheme != INTERNET_SCHEME_HTTPS) return false;
-        if (!HostIsPublic(host)) {
+        std::wstring pinned;
+        if (!HostIsPublic(host, pinned)) {
             Logf("HTTP refused non-public host: %ls", host);
             return false;
         }
+        // Plain http: connect to the address just checked, not the name. WinHTTP would look the name up again, and
+        // a DNS answer that changes in between (rebinding) could send the request into the LAN. HTTPS keeps the
+        // name: the certificate check needs it, and a LAN device can't pass that check for another domain, so
+        // nothing is sent there.
+        if (uc.nScheme == INTERNET_SCHEME_HTTP) connectTo = pinned;
     }
 
     // publicOnly goes direct, without the system proxy: the address checked after connecting (below) is then the
@@ -109,7 +126,7 @@ bool GetOnce(const std::wstring& url, std::vector<uint8_t>& body, int timeoutMs,
     if (!session.h) return false;
     WinHttpSetTimeouts(session.h, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
 
-    Handle connection(WinHttpConnect(session.h, host, uc.nPort, 0));
+    Handle connection(WinHttpConnect(session.h, connectTo.c_str(), uc.nPort, 0));
     if (!connection.h) return false;
     DWORD flags = uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     Handle request(WinHttpOpenRequest(connection.h, L"GET", path, nullptr, WINHTTP_NO_REFERER,
@@ -119,16 +136,21 @@ bool GetOnce(const std::wstring& url, std::vector<uint8_t>& body, int timeoutMs,
         DWORD off = WINHTTP_DISABLE_REDIRECTS;
         if (!WinHttpSetOption(request.h, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off))) return false;
     }
+    if (connectTo != host) {  // pinned: the server still has to see the name it is asked for
+        std::wstring hostHeader = L"Host: " + std::wstring(host);
+        if (uc.nPort != INTERNET_DEFAULT_HTTP_PORT) hostHeader += L":" + std::to_wstring(uc.nPort);
+        if (!WinHttpAddRequestHeaders(request.h, hostHeader.c_str(), static_cast<DWORD>(-1L),
+                                      WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE))
+            return false;
+    }
 
     if (!WinHttpSendRequest(request.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(request.h, nullptr)) {
         return false;
     }
     if (publicOnly) {
-        // The host was vetted before connecting, but WinHTTP resolves it again itself, so a DNS answer that
-        // changes in between (rebinding) could still land on a LAN address. Check where the request actually
-        // went and drop the response if that isn't public. (The GET itself has been sent by then: rebinding can still
-        // reach a LAN host blindly, but nothing it answers is used.)
+        // Second line of defence: check where the request actually went and drop the response if that isn't
+        // public. (Plain http is pinned above and HTTPS can't be answered by a LAN device for another domain.)
         WINHTTP_CONNECTION_INFO ci{};
         ci.cbSize = sizeof(ci);
         DWORD ciSize = sizeof(ci);
