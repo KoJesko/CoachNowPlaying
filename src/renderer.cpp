@@ -8,6 +8,7 @@
 #include "settings.h"
 #include "station_logo.h"
 #include "text_util.h"
+#include "untrusted.h"
 #include "touch.h"
 #include "touch_layout.h"
 
@@ -312,15 +313,21 @@ void Renderer::SetCover(const CoverBytes& bytes, uint64_t key, bool isLogo) {
     bg_.Reset();
     coverColor_ = Rgb(0.11f, 0.73f, 0.33f);
     if (!bytes || bytes->empty()) return;
+    if (!ImageSizeAllowed(*bytes)) {  // checked before WIC sees it: Wine decodes the whole picture on open
+        Logf("RENDER cover refused: too large or unreadable header");
+        return;
+    }
 
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapDecoder> decoder;
     ComPtr<IWICBitmapFrameDecode> frame;
     ComPtr<IWICFormatConverter> conv;
+    UINT iw = 0, ih = 0;
     if (FAILED(wic_->CreateStream(stream.GetAddressOf())) ||
         FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes->data()), static_cast<DWORD>(bytes->size()))) ||
         FAILED(wic_->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, decoder.GetAddressOf())) ||
-        FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(wic_->CreateFormatConverter(conv.GetAddressOf())) ||
+        FAILED(decoder->GetFrame(0, frame.GetAddressOf())) || FAILED(frame->GetSize(&iw, &ih)) || iw == 0 || ih == 0 ||
+        iw > kMaxImageSide || ih > kMaxImageSide || FAILED(wic_->CreateFormatConverter(conv.GetAddressOf())) ||
         FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                                 WICBitmapPaletteTypeCustom))) {
         Logf("RENDER cover decode failed");

@@ -4,6 +4,7 @@
 #include "log.h"
 #include "settings.h"
 #include "text_util.h"
+#include "untrusted.h"
 
 #include <algorithm>
 #include <atomic>
@@ -372,7 +373,7 @@ void Fetch(int idx) {
         if (parser.Parse(root)) {
             const std::string title = FirstText(root, e.titlePaths);
             const std::string artist = FirstText(root, e.artistPaths);
-            if (!title.empty()) value = artist.empty() ? title : artist + " - " + title;
+            if (!title.empty()) value = CleanDisplayText(artist.empty() ? title : artist + " - " + title);
         } else {
             ok = false;
         }
