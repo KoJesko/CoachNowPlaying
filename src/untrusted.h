@@ -22,9 +22,8 @@ constexpr uint32_t kMaxImageSide = 4096;
 // largest frame or icon). Returns false for other formats or a header it cannot read.
 bool ImageDimensions(const std::vector<uint8_t>& b, uint32_t& w, uint32_t& h);
 
-// Whether a picture may be handed to the decoder. A known format must declare a size within kMaxImageSide; a
-// format this doesn't read (only native Windows media thumbnails could be one) is left to the decoder, and the
-// caller checks the decoded frame's size before converting it.
+// Whether a picture may be handed to the decoder: only a format ImageDimensions reads, with a declared size within
+// kMaxImageSide. Anything else is refused, as some decoders (Wine's) decode the whole picture as soon as it is opened.
 bool ImageSizeAllowed(const std::vector<uint8_t>& b);
 
 }  // namespace ep
