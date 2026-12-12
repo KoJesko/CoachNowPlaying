@@ -17,6 +17,7 @@
 #include "http.h"
 #include "log.h"
 #include "settings.h"
+#include "untrusted.h"
 
 #include <algorithm>
 #include <atomic>
@@ -158,10 +159,10 @@ void Run() {
             next.playing = false;
         } else {
             next.hasSession = true;
-            next.app = Get(m, "app");
-            next.title = Get(m, "title");
-            next.artist = Get(m, "artist");
-            next.album = Get(m, "album");
+            next.app = CleanDisplayText(Get(m, "app"));  // any program on the desktop sets these
+            next.title = CleanDisplayText(Get(m, "title"));
+            next.artist = CleanDisplayText(Get(m, "artist"));
+            next.album = CleanDisplayText(Get(m, "album"));
             next.playing = Get(m, "playing") == "1";
             if (holdPlaying) {
                 if (next.playing == heldValue || std::chrono::steady_clock::now() > holdUntil) holdPlaying = false;

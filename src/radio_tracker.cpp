@@ -4,6 +4,7 @@
 #include "log.h"
 #include "settings.h"
 #include "station_db.h"
+#include "untrusted.h"
 
 #include <algorithm>
 #include <cctype>
@@ -151,7 +152,7 @@ void ParseMetaBlockLocked(Conn& c, SOCKET s) {
         if (e == std::string::npos) e = c.metaBuf.size();
         if (e > b && c.metaBuf[e - 1] == '\'') --e;
     }
-    std::string title = c.metaBuf.substr(b, e - b);
+    const std::string title = CleanDisplayText(c.metaBuf.substr(b, e - b));  // the station's text, drawn and logged
     if (s == g_activeSock && title != g_snap.title) {
         g_snap.title = title;
         ++g_snap.titleSerial;
@@ -217,8 +218,8 @@ void OnHeadersCompleteLocked(Conn& c, SOCKET s) {
     size_t sp = statusLine.find(' ');
     c.status = sp == std::string::npos ? 0 : atoi(statusLine.c_str() + sp + 1);
     c.metaint = atoi(HeaderValue(c.hdr, "icy-metaint").c_str());
-    c.icyName = HeaderValue(c.hdr, "icy-name");
-    c.icyGenre = HeaderValue(c.hdr, "icy-genre");
+    c.icyName = CleanDisplayText(HeaderValue(c.hdr, "icy-name"));
+    c.icyGenre = CleanDisplayText(HeaderValue(c.hdr, "icy-genre"));
     c.contentType = HeaderValue(c.hdr, "content-type");
     c.location = HeaderValue(c.hdr, "location");
     c.transferEncoding = HeaderValue(c.hdr, "transfer-encoding");

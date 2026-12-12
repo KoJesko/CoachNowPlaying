@@ -38,6 +38,7 @@ add_library(CoachNowPlaying SHARED
     ${CNP_MEDIA_SOURCE}
     src/settings.cpp
     src/text_util.cpp
+    src/untrusted.cpp
     src/http.cpp
     src/cover_lookup.cpp
     src/station_logo.cpp
