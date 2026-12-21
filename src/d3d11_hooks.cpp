@@ -577,7 +577,19 @@ constexpr int kMaxDraws = 8;
 std::vector<ScreenDraw> g_draws;    // displays seen drawing the current screen texture, in first-seen order
 ULONGLONG g_drawTick[kMaxDraws] = {};  // last time each display was drawn with the screen texture
 std::atomic<ULONGLONG> g_rtTick{0};    // last time the game rendered into the shown screen texture
-std::vector<ScreenDraw> g_hidden;   // from [screen] gps_takeover_hide (may include meshes of other vehicles)
+// [screen] gps_takeover_hide: "vehicle:display" entries apply to that vehicle only; entries without a vehicle (older
+// builds) to vehicles with two or more displays only, so a one-screen car with the same phone as another (Mustang 67 and
+// Crown Victoria) keeps CarPlay there.
+struct HiddenEntry {
+    ScreenDraw d;
+    std::string vehicle;  // empty = any vehicle with 2+ displays
+    size_t hash = 0;      // std::hash of vehicle
+};
+std::vector<HiddenEntry> g_hidden;
+std::atomic<size_t> g_vehicleHash{0};  // std::hash of the current vehicle's id (lower case)
+std::mutex g_vehicleMx;
+std::string g_vehicleKey;              // the current vehicle's id (lower case), under g_vehicleMx
+ScreenDraw g_hiddenDraw{};             // the display of the current hidden draw (render thread)
 ID3D11DeviceContext* g_screenCtx = nullptr;   // the immediate context that binds the screen (no reference)
 std::bitset<128> g_screenSlots;                // PS slots where we put our view instead of the game's
 ID3D11ShaderResourceView* g_screenOrig[128];   // the game's view in those slots (one of g_swap, no reference)
@@ -587,12 +599,20 @@ void LoadHidden() {
     const wchar_t* p = GetSettings().gpsTakeoverHide.c_str();
     while (*p) {
         ScreenDraw d{};
+        std::string vehicle;
+        const wchar_t* colon = wcschr(p, L':');
+        const wchar_t* at = wcschr(p, L'@');
+        const wchar_t* comma = wcschr(p, L',');
+        if (colon && at && colon < at && (!comma || colon < comma)) {
+            for (const wchar_t* c = p; c < colon; ++c) vehicle += static_cast<char>(*c < 128 ? *c : '?');
+            p = colon + 1;
+        }
         int used = 0;
         if (swscanf(p, L" %dx%d@%d,%d,%d,%d/s%d,%d,%d,%d/o%d/p%d,%d,%d,%d%n", &d.rtW, &d.rtH, &d.x, &d.y, &d.w, &d.h, &d.sx,
                     &d.sy, &d.sw, &d.sh, &d.ord, &d.px0, &d.py0, &d.px1, &d.py1, &used) == 15 && used > 0) {
             // Only displays known by their position: an entry without one (from older builds) would match every display
             // before the positions are in, hide them all and so stop the fit from ever measuring one.
-            if (d.px1 > d.px0 && d.py1 > d.py0) g_hidden.push_back(d);
+            if (d.px1 > d.px0 && d.py1 > d.py0) g_hidden.push_back({d, vehicle, std::hash<std::string>{}(vehicle)});
             p += used;
         } else {
             ++p;
@@ -601,15 +621,28 @@ void LoadHidden() {
     }
 }
 
-bool IsHidden(const ScreenDraw& d) { return std::find(g_hidden.begin(), g_hidden.end(), d) != g_hidden.end(); }
+bool IsHidden(const ScreenDraw& d) {
+    const size_t veh = g_vehicleHash.load(std::memory_order_relaxed);
+    for (const HiddenEntry& e : g_hidden) {
+        if (!(e.d == d)) continue;
+        if (e.vehicle.empty() ? g_draws.size() >= 2 : e.hash == veh) return true;
+    }
+    return false;
+}
 
 void SaveHidden() {
     std::wstring v;
-    for (const ScreenDraw& d : g_hidden) {
+    for (const HiddenEntry& e : g_hidden) {
+        const ScreenDraw& d = e.d;
         if (!(d.px1 > d.px0 && d.py1 > d.py0)) continue;  // see LoadHidden
         wchar_t one[128];
-        swprintf(one, 128, L"%s%dx%d@%d,%d,%d,%d/s%d,%d,%d,%d/o%d/p%d,%d,%d,%d", v.empty() ? L"" : L",", d.rtW, d.rtH, d.x,
-                 d.y, d.w, d.h, d.sx, d.sy, d.sw, d.sh, d.ord, d.px0, d.py0, d.px1, d.py1);
+        swprintf(one, 128, L"%dx%d@%d,%d,%d,%d/s%d,%d,%d,%d/o%d/p%d,%d,%d,%d", d.rtW, d.rtH, d.x, d.y, d.w, d.h, d.sx, d.sy,
+                 d.sw, d.sh, d.ord, d.px0, d.py0, d.px1, d.py1);
+        if (!v.empty()) v += L",";
+        if (!e.vehicle.empty()) {
+            for (char c : e.vehicle) v += static_cast<wchar_t>(c);
+            v += L":";
+        }
         v += one;
     }
     WritePrivateProfileStringW(L"screen", L"gps_takeover_hide", v.c_str(), GetSettings().ini.c_str());
@@ -955,6 +988,7 @@ bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
     }
     // Hidden only once the display is known by its position (see LoadHidden).
     const bool hidden = ql.ok && d.px1 > d.px0 && !g_hidden.empty() && IsHidden(d);
+    if (hidden) g_hiddenDraw = d;
     if (!hidden) g_carplayDrawn = true;
     if (!hidden && ql.ok && d.px1 > d.px0) {  // the CarPlay display: overlays drawn after it inside this rectangle go
         g_carplayRectOk = true;
@@ -984,6 +1018,70 @@ void SwapScreenSlots(ID3D11DeviceContext* ctx, bool restore) {
         if (cur) cur->Release();
         if (expected) g_psSetSrv(ctx, s, 1, restore ? &game : &ours);
     }
+}
+
+// A display that shows the game's own picture (phone mounts, the second screen of two) gets the now-playing strip along
+// the bottom of the area the game draws it into, pasted into that display's render texture right after the game drew its
+// picture there. (Its own UI drawn afterwards, such as a status bar, stays on top.)
+void ToRgba(const uint8_t* src, uint8_t* dst, size_t pixels);  // below
+
+void PasteStrip(ID3D11DeviceContext* ctx) {
+    const ScreenDraw& d = g_hiddenDraw;
+    int x0 = d.x, y0 = d.y, x1 = d.x + d.w, y1 = d.y + d.h;
+    if (d.sw > 0 && d.sh > 0) {  // clipped to the scissor rectangle
+        x0 = std::max(x0, d.sx);
+        y0 = std::max(y0, d.sy);
+        x1 = std::min(x1, d.sx + d.sw);
+        y1 = std::min(y1, d.sy + d.sh);
+    }
+    x0 = std::max(x0, 0);
+    y0 = std::max(y0, 0);
+    x1 = std::min(x1, d.rtW);
+    y1 = std::min(y1, d.rtH);
+    const int w = x1 - x0;
+    if (w < 64 || y1 - y0 < 64) return;
+    const int h = std::clamp(static_cast<int>(std::lround(std::min((y1 - y0) * 0.12, w * 0.22))), 20, 96);
+    std::shared_ptr<const std::vector<uint8_t>> px;
+    if (!EtaStripGet(w, h, px) || !px || px->size() != static_cast<size_t>(w) * h * 4) return;
+    ID3D11RenderTargetView* rtv = nullptr;
+    ctx->OMGetRenderTargets(1, &rtv, nullptr);
+    if (!rtv) return;
+    ID3D11Resource* r = nullptr;
+    rtv->GetResource(&r);
+    rtv->Release();
+    ID3D11Texture2D* t = nullptr;
+    if (r) r->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&t));
+    if (r) r->Release();
+    if (!t) return;
+    D3D11_TEXTURE2D_DESC td{};
+    t->GetDesc(&td);
+    const bool bgra = td.Format == DXGI_FORMAT_B8G8R8A8_UNORM || td.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+                      td.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS;
+    const bool rgba = td.Format == DXGI_FORMAT_R8G8B8A8_UNORM || td.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ||
+                      td.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS;
+    static int logged = 0;
+    if (logged < 4) {
+        ++logged;
+        Logf("TAKEOVER strip on the game's picture: target %ux%u fmt %u samples %u, strip %dx%d at %d,%d%s", td.Width,
+             td.Height, static_cast<unsigned>(td.Format), td.SampleDesc.Count, w, h, x0, y1 - h,
+             (bgra || rgba) && td.SampleDesc.Count == 1 ? "" : " (format not supported: no strip)");
+    }
+    if ((bgra || rgba) && td.SampleDesc.Count == 1 && static_cast<UINT>(x1) <= td.Width && static_cast<UINT>(y1) <= td.Height) {
+        const uint8_t* src = px->data();
+        static std::vector<uint8_t> swz;
+        static const void* swzOf = nullptr;
+        if (rgba) {
+            if (swzOf != px.get() || swz.size() != px->size()) {
+                swz.resize(px->size());
+                ToRgba(px->data(), swz.data(), px->size() / 4);
+                swzOf = px.get();
+            }
+            src = swz.data();
+        }
+        D3D11_BOX box{static_cast<UINT>(x0), static_cast<UINT>(y1 - h), 0, static_cast<UINT>(x1), static_cast<UINT>(y1), 1};
+        ctx->UpdateSubresource(t, 0, &box, src, static_cast<UINT>(w) * 4, 0);
+    }
+    t->Release();
 }
 
 // Page probe (for CarPlay pages without the mod): logs when the game renders its screen texture and when each display
@@ -1069,8 +1167,31 @@ void PageProbe() {
 
 // Ctrl+Shift+F11: CarPlay on all displays -> only display #0 -> only #1 -> ... -> all.
 void GpsCycleDisplays() {
-    if (g_draws.size() < 2) {
-        Logf("TAKEOVER Ctrl+Shift+F11: only %zu display(s) use this screen, nothing to choose", g_draws.size());
+    std::string vehicle;
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleMx);
+        vehicle = g_vehicleKey;
+    }
+    const size_t veh = std::hash<std::string>{}(vehicle);
+    auto forget = [&](const ScreenDraw& d) {  // this vehicle's entries and the old ones without a vehicle
+        g_hidden.erase(std::remove_if(g_hidden.begin(), g_hidden.end(),
+                                      [&](const HiddenEntry& e) { return e.d == d && (e.vehicle.empty() || e.hash == veh); }),
+                       g_hidden.end());
+    };
+    if (g_draws.empty()) {
+        Logf("TAKEOVER Ctrl+Shift+F11: no display uses this screen yet");
+        return;
+    }
+    if (g_draws.size() == 1) {
+        // One screen (phone mounts): CarPlay <-> the game's own picture with the now-playing strip.
+        const ScreenDraw d = g_draws[0];
+        const bool wasHidden = IsHidden(d);
+        forget(d);
+        if (!wasHidden) g_hidden.push_back({d, vehicle, veh});
+        SaveHidden();
+        FitReset("Ctrl+Shift+F11: the only display changes");
+        Logf("TAKEOVER Ctrl+Shift+F11: the only display shows %s ('%s')",
+             wasHidden ? "CarPlay" : "the game's picture with the now-playing strip", vehicle.c_str());
         return;
     }
     // Which one is alone now? -1 = all of them show CarPlay.
@@ -1083,9 +1204,9 @@ void GpsCycleDisplays() {
     }
     if (shown != 1) alone = -1;
     const int next = alone + 1 >= static_cast<int>(g_draws.size()) ? -1 : alone + 1;
-    for (const ScreenDraw& d : g_draws) g_hidden.erase(std::remove(g_hidden.begin(), g_hidden.end(), d), g_hidden.end());
+    for (const ScreenDraw& d : g_draws) forget(d);
     for (int i = 0; next >= 0 && i < static_cast<int>(g_draws.size()); ++i) {
-        if (i != next) g_hidden.push_back(g_draws[static_cast<size_t>(i)]);
+        if (i != next) g_hidden.push_back({g_draws[static_cast<size_t>(i)], vehicle, veh});
     }
     SaveHidden();
     FitReset("Ctrl+Shift+F11: another display shows CarPlay");
@@ -1669,6 +1790,7 @@ void STDMETHODCALLTYPE HookDrawIndexed(ID3D11DeviceContext* ctx, UINT count, UIN
         SwapScreenSlots(ctx, true);
         g_drawIndexed(ctx, count, start, base);
         SwapScreenSlots(ctx, false);
+        PasteStrip(ctx);
         return;
     }
     if (!g_off && g_takeover) {
@@ -1693,6 +1815,7 @@ void STDMETHODCALLTYPE HookDrawIndexedInstanced(ID3D11DeviceContext* ctx, UINT c
         SwapScreenSlots(ctx, true);
         g_drawIndexedInstanced(ctx, count, instances, start, base, startInstance);
         SwapScreenSlots(ctx, false);
+        PasteStrip(ctx);
         return;
     }
     if (!g_off && g_takeover) {
@@ -1868,6 +1991,11 @@ void TakeoverSetVehicle(const std::string& vehicleId) {
     }
     std::string id;
     for (char ch : vehicleId) id += static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    {
+        std::lock_guard<std::mutex> lock(g_vehicleMx);
+        g_vehicleKey = id;
+    }
+    g_vehicleHash.store(std::hash<std::string>{}(id));
     bool camera = false;
     const std::string& list = GetSettings().reverseCameraVehicles;
     for (size_t a = 0; a <= list.size() && !camera;) {

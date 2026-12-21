@@ -2,7 +2,9 @@
 #include "common.h"
 
 #include <d3d11.h>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace ep {
 
@@ -50,6 +52,9 @@ struct TripInfo {
 TripInfo EtaGetTrip();
 // Arrival as a clock time ("22:52", suffix "+1" on a later day), or "--:--" without a route.
 void EtaArrivalText(std::wstring& main, std::wstring& suffix);
+// Now-playing strip (the Road Trip dock's look) for displays that show the game's own picture: w x h BGRA pixels,
+// opaque. Asking also orders that size; the picture follows a frame or two later. False while nothing plays.
+bool EtaStripGet(int w, int h, std::shared_ptr<const std::vector<uint8_t>>& px);
 // Last time the electrics were switched off (GetTickCount64), 0 = never.
 unsigned long long EtaElectricOffTick();
 

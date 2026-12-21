@@ -84,6 +84,7 @@ Field g_fields[kFieldCount] = {
     {"DOCKTALL", 116, 1996, 768, 108, true, RGB(0x10, 0x14, 0x1B), RGB(0xEE, 0xF0, 0xF4), 0, false, L"Segoe UI Semibold", FW_SEMIBOLD, 11},
 };
 constexpr int kBootField = 3;  // index of "BOOT" above
+constexpr int kDockField = 8;  // index of "DOCK" above (its colours are used for the strip)
 
 // Start-up animation: armed (overlay opaque black) while the screen is off - black off page or electrics off - and
 // started when a page with the boot placeholder is drawn after switching on.
@@ -116,8 +117,18 @@ struct DrawJob {
 std::mutex g_jobMx;
 std::condition_variable g_jobCv;
 std::deque<DrawJob> g_jobs;
-DrawDone g_done[kFieldCount];
-bool g_busy[kFieldCount] = {};
+constexpr size_t kStripSlot = kFieldCount;  // the drawing thread's slot for the strip on the game's own picture
+DrawDone g_done[kFieldCount + 1];
+bool g_busy[kFieldCount + 1] = {};
+
+// Now-playing strip for displays that show the game's own picture (GPS takeover): the size the hooks asked for last,
+// and the newest finished picture (BGRA, opaque; empty while nothing plays).
+std::mutex g_stripMx;
+int g_stripW = 0, g_stripH = 0;
+ULONGLONG g_stripAsked = 0;
+std::shared_ptr<const std::vector<uint8_t>> g_stripPx;
+int g_stripPxW = 0, g_stripPxH = 0;
+std::wstring g_stripShown;
 bool g_drawStop = false;
 std::thread g_drawThread;
 
@@ -787,6 +798,63 @@ void EtaStop() {
     if (g_drawThread.joinable()) g_drawThread.join();
 }
 
+// The strip (see EtaStripGet): taken from the drawing thread when done, and drawn again when the song or size changes.
+void StripUpload(ULONGLONG now) {
+    int w, h;
+    {
+        std::lock_guard<std::mutex> lock(g_stripMx);
+        if (g_stripW <= 0 || g_stripH <= 0 || now - g_stripAsked > 2000) return;  // no display asks for it
+        w = g_stripW;
+        h = g_stripH;
+    }
+    DrawDone done;
+    {
+        std::lock_guard<std::mutex> lock(g_jobMx);
+        if (g_done[kStripSlot].has) {
+            done = std::move(g_done[kStripSlot]);
+            g_done[kStripSlot] = DrawDone{};
+        }
+    }
+    const NowInfo n = GetNow();
+    if (done.has) {
+        // the size is in the key: "w x h|song"
+        int dw = 0, dh = 0;
+        swscanf(done.key.c_str(), L"%dx%d|", &dw, &dh);
+        std::lock_guard<std::mutex> lock(g_stripMx);
+        g_stripShown = done.key;
+        const bool any = std::any_of(done.px.begin(), done.px.end(), [](uint8_t b) { return b != 0; });
+        g_stripPx = any ? std::make_shared<const std::vector<uint8_t>>(std::move(done.px)) : nullptr;
+        g_stripPxW = dw;
+        g_stripPxH = dh;
+    }
+    const std::wstring key = std::to_wstring(w) + L"x" + std::to_wstring(h) + L"|" + (n.visible ? n.key : L"");
+    std::wstring shown;
+    {
+        std::lock_guard<std::mutex> lock(g_stripMx);
+        shown = g_stripShown;
+    }
+    if (key == shown) return;
+    const COLORREF bg = g_fields[kDockField].bg, fg = g_fields[kDockField].fg;
+    DrawQueue(kStripSlot, key, nullptr, [w, h, bg, fg, n] {
+        Field f{};
+        f.w = static_cast<UINT>(w);
+        f.h = static_cast<UINT>(h);
+        f.bg = bg;
+        f.fg = fg;
+        return DrawDock(f, n);
+    });
+}
+
+bool EtaStripGet(int w, int h, std::shared_ptr<const std::vector<uint8_t>>& px) {
+    std::lock_guard<std::mutex> lock(g_stripMx);
+    g_stripW = w;
+    g_stripH = h;
+    g_stripAsked = GetTickCount64();
+    if (!g_stripPx || g_stripPxW != w || g_stripPxH != h) return false;
+    px = g_stripPx;
+    return true;
+}
+
 void EtaUpload() {
     const ULONGLONG now = GetTickCount64();
     {
@@ -885,6 +953,7 @@ void EtaUpload() {
         }
         tex->Release();
     }
+    StripUpload(now);
     if (now - g_lastLog > 30000) {
         g_lastLog = now;
         Logf("TEXT game.time=%u min, navigation.time=%.0f s, distance=%.0f m, speed_limit=%.2f m/s -> eta '%ls' limit '%ls'",
