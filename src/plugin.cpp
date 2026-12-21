@@ -97,17 +97,22 @@ SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const info, const scs
     if (!c || !c->id) return;
     if (strcmp(c->id, SCS_TELEMETRY_CONFIG_truck) == 0) {
         // Only logged: which vehicle the diag.log belongs to (Road Trip car, truck, coach).
-        std::string ident, id;
+        // The id is the model: two trucks of the same model differ in their licence plate.
+        std::string ident, id, plate;
         for (const scs_named_value_t* a = c->attributes; a && a->name; ++a) {
             if (a->value.type != SCS_VALUE_TYPE_string || !a->value.value_string.value) continue;
             if (strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand_id) == 0) ident += std::string(a->value.value_string.value) + " ";
             else if (strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_id) == 0) {
                 id = a->value.value_string.value;
                 ident += id + " ";
+            } else if (strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_license_plate) == 0 ||
+                       strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_license_plate_country_id) == 0) {
+                if (!plate.empty()) plate += " / ";
+                plate += a->value.value_string.value;
             }
         }
         if (!ident.empty()) ep::Logf("VEHICLE %s", ident.c_str());
-        if (!id.empty()) ep::TakeoverSetVehicle(id);  // backup camera in reverse only where the screen has one
+        if (!id.empty()) ep::TakeoverSetVehicle(id, plate);  // backup camera in reverse only where the screen has one
     } else if (strcmp(c->id, SCS_TELEMETRY_CONFIG_job) == 0) {
         std::string src, dst;
         float km = 0.0f;

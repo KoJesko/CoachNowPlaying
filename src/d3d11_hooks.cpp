@@ -77,6 +77,10 @@ std::atomic<ULONGLONG> g_takeoverSince{0};    // the takeover (re)started: only 
 std::atomic<unsigned> g_vehicleSerial{0};     // counts vehicle changes
 std::atomic<unsigned> g_pausedSerial{0};      // ... the count when the takeover paused
 std::atomic<unsigned> g_seqAtVehicle{0};      // g_gpsSeq at the last vehicle change: newer cab screens are its own
+// While paused, until this time the next cab screen pair counts as a vehicle change (0 = never): set when the same
+// vehicle's configuration comes again (a reload, or a truck the telemetry can't tell apart), and when the takeover paused
+// before the new vehicle had made its own screen (the mod's screen drawn then was the old vehicle's).
+std::atomic<ULONGLONG> g_pairIsNewVehicleUntil{0};
 // The mod's music placeholders (np, np_a<k>, ...) and the game's views of them: kept apart from the takeover's own
 // lists, which forget them, so the mod's picture can come back after a pause.
 constexpr int kMaxMod = 8;
@@ -338,6 +342,15 @@ void OnGpsTargetCreated(const D3D11_TEXTURE2D_DESC& d, ID3D11Texture2D* tex) {
             }
         }
         const unsigned seq = g_gpsSeq++;  // counted even when not kept, so the pair halves stay right
+        const ULONGLONG until = g_pairIsNewVehicleUntil.load();
+        if (until != 0 && g_takeoverPaused.load()) {
+            g_pairIsNewVehicleUntil = 0;
+            if (GetTickCount64() <= until) {
+                g_seqAtVehicle = seq;
+                ++g_vehicleSerial;  // TakeoverAutoTick resumes on this pair
+                Logf("TAKEOVER a new cab screen pair after the vehicle's configuration: counted as a vehicle change");
+            }
+        }
         if (g_gps.size() >= 8) return;
         tex->AddRef();
         g_gps.push_back({tex, d, {}, seq});
@@ -501,10 +514,19 @@ void TakeoverPauseForMod(const char* why, bool restoreMod) {
     if (!g_takeover.exchange(false)) return;
     g_takeoverPaused = true;
     g_pausedSerial = g_vehicleSerial.load();
+    bool early = false;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        early = g_gpsSeq == g_seqAtVehicle.load();
+    }
+    // No cab screen made since the vehicle changed: the mod's screen drawn now may still be the old vehicle's (while the
+    // new one loads), so the new vehicle's first cab screen counts as the change again.
+    g_pairIsNewVehicleUntil = early ? ~0ull : 0;
     GpsSelect(nullptr, why);
     FitDisable();
     if (restoreMod) ModScreenRestore();
-    Logf("TAKEOVER paused (auto): %s; it resumes on the next vehicle change", why);
+    Logf("TAKEOVER paused (auto): %s; it resumes on the next vehicle change%s", why,
+         early ? " (or on this vehicle's first cab screen: none made yet)" : "");
 }
 
 // After a vehicle change: the takeover again, on the newest cab screen pair the new vehicle made (or the next one).
@@ -674,6 +696,18 @@ struct OrdPos {
     int x0, y0, x1, y1;
 };
 OrdPos g_ordPos[kOrds];
+// What a copy was taken from: a position is only used for a draw into a target of the same size and viewport, so the
+// position of one display (or of the previous vehicle's) never names another one. On the Actros after the FH the first
+// draw (a 512x256 target) took the FH's 1280x720 dashboard position and was listed as a display that does not exist.
+struct PosKey {
+    int rtW = 0, rtH = 0, w = 0, h = 0;
+    bool operator==(const PosKey& o) const { return rtW == o.rtW && rtH == o.rtH && w == o.w && h == o.h; }
+};
+PosKey g_posKey[kRing][kOrds];
+PosKey g_ordKey[kOrds];
+unsigned g_posSerial = 0;   // the vehicle (g_vehicleSerial) the positions in g_ordPos were read for
+unsigned g_swapSerial = 0;  // ... and the vehicle when the screen texture last changed hands
+int g_posMismatchLogged = 0;
 ID3D11Buffer* g_quadIb = nullptr;  // the index buffer + start the quads come from, and the first corner's index there
 UINT g_quadIbStart = ~0u;
 uint32_t g_quadMinIndex = 0;
@@ -707,7 +741,7 @@ ID3D11Buffer* g_minIndexIb = nullptr;
 bool g_overlayWhyLogged = false;
 bool g_fitResetDone = false;    // the fit was restarted once the displays could be told apart
 
-void CopyQuadCorners(ID3D11DeviceContext* ctx, int ord, UINT start, INT base, const QuadLayout& ql) {
+void CopyQuadCorners(ID3D11DeviceContext* ctx, int ord, UINT start, INT base, const QuadLayout& ql, const PosKey& key) {
     if (ord >= kOrds) return;
     ID3D11Buffer* ib = nullptr;
     DXGI_FORMAT ibFmt = DXGI_FORMAT_UNKNOWN;
@@ -757,6 +791,7 @@ void CopyQuadCorners(ID3D11DeviceContext* ctx, int ord, UINT start, INT base, co
             D3D11_BOX box{static_cast<UINT>(first), 0, 0, static_cast<UINT>(first) + 4 * stride, 1, 1};
             ctx->CopySubresourceRegion(stage, 0, 0, 0, 0, vb, 0, &box);
             g_posPending[g_posFrame][ord] = true;
+            g_posKey[g_posFrame][ord] = key;
         }
     }
     vb->Release();
@@ -786,6 +821,7 @@ void ReadQuadCorners(ID3D11DeviceContext* ctx, const QuadLayout& ql) {
         if (std::isfinite(x0 + x1 + y0 + y1) && std::fabs(x0) < 1e5 && std::fabs(y1) < 1e5) {
             g_ordPos[k] = OrdPos{true, static_cast<int>(std::lround(x0 * sc)), static_cast<int>(std::lround(y0 * sc)),
                                  static_cast<int>(std::lround(x1 * sc)), static_cast<int>(std::lround(y1 * sc))};
+            g_ordKey[k] = g_posKey[slot][k];
         }
     }
     for (int k = 0; k < kOverlays; ++k) {
@@ -811,6 +847,17 @@ void ReadQuadCorners(ID3D11DeviceContext* ctx, const QuadLayout& ql) {
                             static_cast<int>(std::lround(x1 * sc)), static_cast<int>(std::lround(y1 * sc))};
     }
     g_posFrame = (g_posFrame + 1) % kRing;
+}
+
+// Another vehicle: every position read so far (and every copy still on its way back) belongs to the old one.
+void ForgetQuadPositions() {
+    for (int r = 0; r < kRing; ++r) {
+        for (bool& p : g_posPending[r]) p = false;
+        for (bool& p : g_ovPending[r]) p = false;
+    }
+    for (OrdPos& p : g_ordPos) p.ok = false;
+    for (OrdPos& p : g_ovPos) p.ok = false;
+    g_posMismatchLogged = 0;
 }
 
 // True if this draw is the game's own UI on top of the CarPlay display and should be skipped (music / trip page).
@@ -1053,7 +1100,26 @@ bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
     if (!g_takeover.load(std::memory_order_relaxed)) return false;  // (auto mode after the mod loaded)
     if (ctx != g_screenCtx || g_screenSlots.none()) return false;
     g_isScreenDraw = true;
-    if (g_drawsReset.exchange(false)) g_draws.clear();
+    {
+        // Positions are kept while the vehicle stays (the game swaps the texture on Infotainment / power on some trucks,
+        // and the displays stay where they are). After a vehicle change they are read again: once at its first screen
+        // draw, and once more when the texture first changes hands after it (the old vehicle may still have been drawn
+        // in between, e.g. Scania -> FH when the takeover resumed and read the Scania's last copy).
+        const unsigned veh = g_vehicleSerial.load(std::memory_order_relaxed);
+        bool forget = g_posSerial != veh;
+        if (g_drawsReset.exchange(false)) {
+            g_draws.clear();
+            forget = forget || g_swapSerial != veh;
+            g_swapSerial = veh;
+        }
+        if (forget) {
+            g_posSerial = veh;
+            g_draws.clear();
+            ForgetQuadPositions();
+            Logf("TAKEOVER vehicle change #%u: display positions forgotten, the displays are listed again once theirs are read",
+                 veh);
+        }
+    }
     ScreenDraw d{};
     {
         ID3D11RenderTargetView* rtv = nullptr;
@@ -1094,9 +1160,24 @@ bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
     const int ord = g_frameDraws++;
     const QuadLayout ql = FitQuadLayout();
     if (ql.ok) {  // known by position (see above); until its position is in, a draw is left alone and not listed
-        CopyQuadCorners(ctx, ord, start, base, ql);
-        g_posResolved = ord < kOrds && g_ordPos[ord].ok;
-        if (!g_posResolved) return false;
+        const PosKey key{d.rtW, d.rtH, d.w, d.h};
+        CopyQuadCorners(ctx, ord, start, base, ql, key);
+        g_posResolved = ord < kOrds && g_ordPos[ord].ok && g_ordKey[ord] == key;
+        if (!g_posResolved) {
+            if (ord < kOrds && g_ordPos[ord].ok && g_posMismatchLogged < 8) {
+                ++g_posMismatchLogged;
+                Logf("TAKEOVER draw %d into %dx%d@%d,%d: the position read for it (%d,%d..%d,%d) was another display's "
+                     "(%dx%d@%d,%d), waiting for its own",
+                     ord, d.rtW, d.rtH, d.w, d.h, g_ordPos[ord].x0, g_ordPos[ord].y0, g_ordPos[ord].x1, g_ordPos[ord].y1,
+                     g_ordKey[ord].rtW, g_ordKey[ord].rtH, g_ordKey[ord].w, g_ordKey[ord].h);
+            }
+            // Not hidden, so our picture is on it: page detection must not take these few frames for a blank page.
+            if (ord < kOrds) {
+                g_carplayDrawn = true;
+                if (g_phoneOnly.load(std::memory_order_relaxed)) g_displayDrawn = true;
+            }
+            return false;
+        }
         if (g_useOrder) {
             g_useOrder = false;
             g_draws.clear();
@@ -1280,6 +1361,10 @@ void STDMETHODCALLTYPE HookOMSetRT(ID3D11DeviceContext* ctx, UINT n, ID3D11Rende
 // Infotainment button without the texture changing hands (Scania): the dashboard's render target is still in use but the
 // CarPlay display is not drawn (the game shows its blank page there). Looking away or opening the big map stops the
 // dashboard target as well, so that is not mistaken for a press. Blank -> CarPlay again = next page.
+// Ctrl+Shift+F11 blanks it too (CarPlay moved to a display that is not drawn now, or the only one shows the game's
+// picture): pressed since (or just before) the blank began, the way back is not a page change. Without this every
+// second F11 press stepped the page on the FH and the Actros.
+ULONGLONG g_f11Tick = 0;  // last Ctrl+Shift+F11 press (Present thread)
 void PageDetect() {
     static int state = 0;  // 0 shown, 1 maybe blank, 2 blank
     static ULONGLONG since = 0;
@@ -1293,7 +1378,12 @@ void PageDetect() {
     const bool shownNow = g_phoneOnly.load(std::memory_order_relaxed) ? g_displayDrawn : g_carplayDrawn;
     const bool blankNow = g_dashBound && !shownNow;
     if (shownNow) {
-        if (state == 2) OnScreenCameBack(since);  // not if the power went off while it was blank
+        if (state == 2 && g_f11Tick != 0 && g_f11Tick + 500 >= since) {
+            Logf("TAKEOVER page detect: the display was blank after Ctrl+Shift+F11, not the Infotainment button: page stays %d",
+                 g_page.load());
+        } else if (state == 2) {
+            OnScreenCameBack(since);  // not if the power went off while it was blank
+        }
         if (state != 0) Logf("TAKEOVER page detect: CarPlay display back (was %s)", state == 2 ? "blank" : "briefly gone");
         state = 0;
     } else if (blankNow) {
@@ -1918,7 +2008,10 @@ void OnFrame(IDXGISwapChain* sc) {
         static bool f11 = false;  // Ctrl+Shift+F11: which displays show CarPlay (vehicles with two on one texture)
         now = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
               (GetAsyncKeyState(VK_F11) & 0x8000) && ForegroundIsUs();
-        if (now && !f11) GpsCycleDisplays();
+        if (now && !f11) {
+            g_f11Tick = GetTickCount64();
+            GpsCycleDisplays();
+        }
         f11 = now;
         PageProbe();
         PageDetect();
@@ -2192,12 +2285,24 @@ float ScreenAspect() {
     return g_takeover.load(std::memory_order_relaxed) ? 0.0f : g_screenAspect.load(std::memory_order_relaxed);
 }
 
-void TakeoverSetVehicle(const std::string& vehicleId) {
+void TakeoverSetVehicle(const std::string& vehicleId, const std::string& unit) {
+    // A vehicle change is another model or another vehicle of the same model (its plate): the second Scania S of a
+    // fleet has no CarPlay mod screen just because the first one had. The game sends the configuration again for the
+    // same vehicle too (a reload, the service shop): then only a new cab screen pair made soon after counts as one,
+    // for a vehicle the plate cannot tell apart.
     static std::string last;
-    if (vehicleId != last) {
-        last = vehicleId;
+    const std::string key = vehicleId + "\n" + unit;
+    if (key != last) {
+        last = key;
         g_seqAtVehicle = g_gpsSeq;
+        g_pairIsNewVehicleUntil = 0;
         ++g_vehicleSerial;  // a paused takeover (auto) resumes at the next Present
+        Logf("TAKEOVER vehicle change #%u: '%s' plate '%s'%s", g_vehicleSerial.load(), vehicleId.c_str(), unit.c_str(),
+             g_takeoverPaused.load() ? ", the paused takeover resumes" : "");
+    } else {
+        g_pairIsNewVehicleUntil = GetTickCount64() + 60000;
+        Logf("TAKEOVER the same vehicle's configuration again ('%s' plate '%s')%s", vehicleId.c_str(), unit.c_str(),
+             g_takeoverPaused.load() ? ": a new cab screen pair within a minute resumes the paused takeover" : "");
     }
     std::string id;
     for (char ch : vehicleId) id += static_cast<char>(tolower(static_cast<unsigned char>(ch)));

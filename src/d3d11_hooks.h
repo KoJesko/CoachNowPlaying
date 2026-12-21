@@ -31,6 +31,7 @@ bool TakeoverFullscreen(float& aspect, int& w, int& h);
 void TakeoverSetReverse(bool reversing);
 // Telemetry vehicle id (e.g. "vehicle.ford.f150_23"): the reverse handover above only happens for vehicles listed in
 // [screen] reverse_camera, whose own screen shows a backup camera. Others keep the picture while reversing.
-void TakeoverSetVehicle(const std::string& vehicleId);
+// `unit` tells two vehicles of the same model apart (the licence plate): a new one counts as a vehicle change.
+void TakeoverSetVehicle(const std::string& vehicleId, const std::string& unit);
 
 }  // namespace ep
