@@ -140,8 +140,11 @@ def validate(text, path):
 def add_children(text, group, names):
     """Appends `names` to the child list of unit `group`."""
     m = re.search(r"^ui::\w+ : " + re.escape(group) + r" \{.*?^\}", text, re.S | re.M)
-    block = m.group(0)
-    count = int(re.search(r"^(\s*)my_children:\s*(\d+)\s*$", block, re.M).group(2))
+    block = m.group(0) if m else ""
+    c = re.search(r"^(\s*)my_children:\s*(\d+)\s*$", block, re.M)
+    if not c:
+        raise ValueError(f"{group}: no child list to add to (layout changed?)")
+    count = int(c.group(2))
     indent = re.search(r"^(\s*)my_children:", block, re.M).group(1)
     lines = [f"{indent}my_children[{count + i}]: {n}" for i, n in enumerate(names)]
     last = list(re.finditer(r"^\s*my_children(\[\d+\])?:.*$", block, re.M))[-1]
@@ -210,7 +213,9 @@ def patch_screen(text, path):
         raise ValueError(f"{path}: the map page has no map element")
     area = max(maps, key=lambda x: (x["rect"][1] - x["rect"][0]) * (x["rect"][2] - x["rect"][3]))["rect"]
     area = usable_area(u, pages, area)
-    top = lambda page: max([int(x["layer"] or 0) for x in u.values() if x["parent"] == page] + [0])  # noqa: E731
+    def top(page):
+        layers = [x["layer"] for x in u.values() if x["parent"] == page]
+        return max([int(v) for v in layers if v and v.lstrip("-").isdigit()] + [0])
 
     # now-playing bar: along the bottom of the map, above everything on that page
     l, r, t, b = area

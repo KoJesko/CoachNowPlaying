@@ -615,6 +615,7 @@ void ReadQuadCorners(ID3D11DeviceContext* ctx, const QuadLayout& ql) {
 
 // True if this draw is the game's own UI on top of the CarPlay display and should be skipped (music / trip page).
 bool OverlayHidden(ID3D11DeviceContext* ctx, UINT count, UINT start, INT base) {
+    if (PassThroughForCamera()) return false;  // reversing: the game's screen and all its overlays (camera) show as is
     if (g_page.load(std::memory_order_relaxed) == kPageMap || !g_carplayRectOk || ctx != g_screenCtx) return false;
     if (g_curRt != g_carplayRt) return false;  // another render target: not on the display
     if (count == 0 || count % 6 != 0 || count > 6 * kOverlayQuads) return false;
@@ -711,6 +712,7 @@ bool OverlayHidden(ID3D11DeviceContext* ctx, UINT count, UINT start, INT base) {
 
 // True if this draw shows the screen on a display that keeps the game's picture.
 bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
+    if (PassThroughForCamera()) return false;  // reversing: nothing of ours is bound, so nothing to swap back
     g_isScreenDraw = false;
     if (!g_takeover.load(std::memory_order_relaxed)) return false;  // (auto mode after the mod loaded)
     if (ctx != g_screenCtx || g_screenSlots.none()) return false;
@@ -1645,6 +1647,8 @@ void TakeoverSetReverse(bool reversing) {
         if (!g_reverse.exchange(true) && g_takeover.load()) Logf("TAKEOVER reverse gear: the game's screen (park camera) shows");
         return;
     }
-    if (g_reverse.exchange(false)) g_reverseUntil.store(GetTickCount64() + kReverseHoldMs);
+    if (!g_reverse.load()) return;
+    g_reverseUntil.store(GetTickCount64() + kReverseHoldMs);  // the hold first, so the screen never flashes back between
+    g_reverse.store(false);
 }
 }  // namespace ep

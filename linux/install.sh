@@ -17,7 +17,7 @@ with_coach=0
 bridge=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --game-dir) GAME_DIRS+=("$2"); shift 2 ;;
+    --game-dir) [[ $# -ge 2 ]] || { echo "--game-dir needs a folder" >&2; exit 2; }; GAME_DIRS+=("$2"); shift 2 ;;
     --uninstall) uninstall=1; shift ;;
     --with-coach) with_coach=1; shift ;;
     --no-bridge) bridge=0; shift ;;

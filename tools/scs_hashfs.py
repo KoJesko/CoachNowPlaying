@@ -1,5 +1,5 @@
 """Read-only access to SCS HashFS v2 archives (.scs) by path: CityHash64 v1.0.3 of the path, then the entry and
-metadata tables. Standard library only. Used by gen_city_names.py."""
+metadata tables. Standard library only. Used by gen_roadtrip_mod.py."""
 import struct
 import zlib
 
