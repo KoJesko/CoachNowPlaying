@@ -428,7 +428,13 @@ void Renderer::DrawMedia(const MediaSnapshot& m, double t) {
     DrawClock();
 
     std::string app = Lower(m.app);
-    std::wstring source = app.find("spotify") != std::string::npos ? L"SPOTIFY" : ToWide(m.app);
+    std::wstring source;
+    if (app.find("spotify") != std::string::npos) source = L"SPOTIFY";
+    else if (app.find("applemusic") != std::string::npos) source = L"Apple Music";
+    else if (app.find("deezer") != std::string::npos) source = L"Deezer";
+    else if (app.find("tidal") != std::string::npos) source = L"Tidal";
+    else if (app.find("amazonmusic") != std::string::npos) source = L"Amazon Music";
+    else source = ToWide(m.app);
     if (source.size() > 4 && source.compare(source.size() - 4, 4, L".exe") == 0) source.resize(source.size() - 4);
     for (auto& c : source) c = static_cast<wchar_t>(towupper(c));
     // GPS takeover: the game's cab screens are small and coarse (about 700 x 280 pixels on the Volvo 9700), so the text
@@ -550,7 +556,7 @@ void Renderer::DrawRadio(const RadioSnapshot& r, double t) {
     CoverBytes picture;
     bool isLogo = false;
     uint64_t pictureKey = (std::hash<std::string>()(raw) * 31 + 7) | (1ull << 63);
-    if (hasSong && !artist.empty() && GetSettings().coverLookup) {
+    if (!GetSettings().logoOnly && hasSong && !artist.empty() && GetSettings().coverLookup) {
         if (raw != lastCoverRequest_) {
             lastCoverRequest_ = raw;
             CoverLookupRequest(raw);
@@ -561,7 +567,7 @@ void Renderer::DrawRadio(const RadioSnapshot& r, double t) {
             pictureKey = (std::hash<std::string>()(raw) * 31 + 1) | (1ull << 63);
         }
     }
-    if (!picture && GetSettings().coverLookup && !stationUtf8.empty()) {
+    if (!picture && !stationUtf8.empty()) {  // the logo lookup itself decides what may use the network
         const std::string stationKey = stationUtf8 + "|" + r.stationUrl;
         if (stationKey != lastLogoRequest_) {
             lastLogoRequest_ = stationKey;

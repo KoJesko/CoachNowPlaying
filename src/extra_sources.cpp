@@ -239,7 +239,7 @@ std::thread g_thread;
 std::atomic<bool> g_stop{false};
 
 const char kDefaultFile[] =
-    "; CoachNowPlaying - OPTIONAL extra \"now playing\" sources\r\n"
+    "; EtsNowPlaying - OPTIONAL extra \"now playing\" sources\r\n"
     ";\r\n"
     "; You do not need to change anything here, and you can delete this file's entries at any time.\r\n"
     ";\r\n"
@@ -248,7 +248,7 @@ const char kDefaultFile[] =
     "; address every few seconds, but ONLY while that station is playing. If the address gives no song (or cannot be\r\n"
     "; reached), the title from the stream is shown as usual.\r\n"
     ";\r\n"
-    "; enabled   1 = use this entry, 0 = off. (CoachNowPlaying.ini: [radio] extra_sources=0 switches all entries off.)\r\n"
+    "; enabled   1 = use this entry, 0 = off. (EtsNowPlaying.ini: [radio] extra_sources=0 switches all entries off.)\r\n"
     "; match     words that identify the station: part of the stream's host or of its name, separated by |\r\n"
     "; url       the web address that returns JSON\r\n"
     "; title     where the song is inside that JSON, e.g. response.activeSession.rawTitle (alternatives separated\r\n"
@@ -264,7 +264,7 @@ const char kDefaultFile[] =
     "title=response.activeSession.rawTitle\r\n"
     "interval=10\r\n";
 
-std::wstring SourcesPath() { return PluginDir() + L"\\CoachNowPlaying.sources.ini"; }
+std::wstring SourcesPath() { return PluginDir() + L"\\EtsNowPlaying.sources.ini"; }
 
 std::vector<std::string> Split(const std::string& s, char sep) {
     std::vector<std::string> out;
