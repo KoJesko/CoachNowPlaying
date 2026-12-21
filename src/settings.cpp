@@ -2,6 +2,7 @@
 
 #include "log.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace ep {
@@ -34,10 +35,20 @@ void LoadSettings(const std::wstring& dir) {
             const char text[] =
                 "; EtsNowPlaying settings\r\n"
                 "\r\n"
+                "[settings]\r\n"
+                "; format of this file, do not change\r\n"
+                "version=2\r\n"
+                "\r\n"
                 "[screen]\r\n"
-                "; 1 = flip the picture vertically. Set to 0 if the screen is upside down.\r\n"
-                "flip_vertical=1\r\n"
-                "; 1 = fit the picture to the shape of each vehicle's display. 0 = off (plain mapping). 2 = only measure and log.\r\n"
+                "; With a CarPlay mod (\"[Trucks] Car Play\" / \"[Coaches] Car Play\" in ETS2, EtsNowPlaying's Road Trip screens\r\n"
+                "; in ATS) the music page and the now-playing bar are drawn into the mod's screen; nothing to set here.\r\n"
+                "; Without such a mod: auto = show the picture on the game's own cab screen (off by itself once a CarPlay\r\n"
+                "; mod's screen loads), 1 = always, 0 = never. Ctrl+Shift+F10 picks the next screen texture / the stock GPS.\r\n"
+                "; In reverse gear the game's own screen (park/backup camera) always shows.\r\n"
+                "gps_takeover=auto\r\n"
+                "; 1 = flip the picture vertically. Set to 1 if the music picture is upside down.\r\n"
+                "flip_vertical=0\r\n"
+                "; Without a CarPlay mod: 1 = fit the picture to the shape of each vehicle's display. 0 = off. 2 = only measure and log.\r\n"
                 "auto_fit=1\r\n"
                 "\r\n"
                 "[media]\r\n"
@@ -55,14 +66,26 @@ void LoadSettings(const std::wstring& dir) {
                 "extra_sources=1\r\n"
                 "\r\n"
                 "[touch]\r\n"
-                "; 1 = the buttons on the screen can be clicked with the mouse.\r\n"
+                "; Without a CarPlay mod: 1 = the buttons on the screen can be clicked with the mouse. (A CarPlay mod's screen\r\n"
+                "; cannot be clicked; switch its pages with the \"Infotainment Display Mode\" key.)\r\n"
                 "enabled=1\r\n";
             fwrite(text, 1, sizeof(text) - 1, f);
             fclose(f);
         }
     }
-    // Upgrades from older builds.
-    EnsureKey(ini, L"screen", L"flip_vertical", L"1");
+    // Upgrades from older builds (EtsNowPlaying 1.x keeps its INI; keys it did not have are added).
+    if (GetPrivateProfileIntW(L"settings", L"version", 1, ini.c_str()) < 2) {
+        // 1.x drew into the redirected GPS texture, which the game samples upside down, so it shipped flip_vertical=1.
+        // 2.x draws through the CarPlay mods' UI or the cab screen render target, both upright: the old default would
+        // now turn the picture over. Reset once; a later change by the player stays.
+        if (GetPrivateProfileIntW(L"screen", L"flip_vertical", 0, ini.c_str()) == 1) {
+            WritePrivateProfileStringW(L"screen", L"flip_vertical", L"0", ini.c_str());
+            Logf("SETTINGS upgraded from 1.x: flip_vertical 1 -> 0 (the picture is no longer drawn upside down)");
+        }
+        WritePrivateProfileStringW(L"settings", L"version", L"2", ini.c_str());
+    }
+    EnsureKey(ini, L"screen", L"gps_takeover", L"auto");
+    EnsureKey(ini, L"screen", L"flip_vertical", L"0");
     EnsureKey(ini, L"screen", L"auto_fit", L"1");
     EnsureKey(ini, L"media", L"app_filter", ETSNP_DEFAULT_APP_FILTER_W);
     EnsureKey(ini, L"radio", L"cover_lookup", L"1");
@@ -76,7 +99,7 @@ void LoadSettings(const std::wstring& dir) {
     DropIfDefault(ini, L"radio", L"switch_hold_ms", 600);
     DropIfDefault(ini, L"features", L"force_stage", -1);
 
-    g_settings.flipVertical = GetPrivateProfileIntW(L"screen", L"flip_vertical", 1, ini.c_str()) != 0;
+    g_settings.flipVertical = GetPrivateProfileIntW(L"screen", L"flip_vertical", 0, ini.c_str()) != 0;
     g_settings.coverLookup = GetPrivateProfileIntW(L"radio", L"cover_lookup", 1, ini.c_str()) != 0;
     {
         wchar_t mode[16] = {};
@@ -88,6 +111,19 @@ void LoadSettings(const std::wstring& dir) {
     g_settings.extraSources = GetPrivateProfileIntW(L"radio", L"extra_sources", 1, ini.c_str()) != 0;
     g_settings.touch = GetPrivateProfileIntW(L"touch", L"enabled", 1, ini.c_str()) != 0;
     g_settings.textureFinder = GetPrivateProfileIntW(L"debug", L"texture_finder", 0, ini.c_str()) != 0;
+    {
+        wchar_t v[16] = {};
+        GetPrivateProfileStringW(L"screen", L"gps_takeover", L"auto", v, 16, ini.c_str());
+        g_settings.gpsTakeoverAuto = _wcsicmp(v, L"auto") == 0;
+        g_settings.gpsTakeover = g_settings.gpsTakeoverAuto || _wtoi(v) != 0;
+    }
+    g_settings.gpsTakeoverPick = static_cast<int>(GetPrivateProfileIntW(L"screen", L"gps_takeover_pick", 0, ini.c_str()));
+    {
+        wchar_t hide[512] = {};
+        GetPrivateProfileStringW(L"screen", L"gps_takeover_hide", L"", hide, 512, ini.c_str());
+        g_settings.gpsTakeoverHide = hide;
+    }
+    g_settings.ini = ini;
     g_settings.autoFit = static_cast<int>(GetPrivateProfileIntW(L"screen", L"auto_fit", 1, ini.c_str()));
 
     wchar_t filter[128] = {};
@@ -98,8 +134,9 @@ void LoadSettings(const std::wstring& dir) {
     for (auto& c : f) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
     g_settings.appFilter = f;
 
-    Logf("SETTINGS flip_vertical=%d auto_fit=%d app_filter='%s' cover_lookup=%d cover_mode=%s touch=%d", g_settings.flipVertical,
-         g_settings.autoFit, g_settings.appFilter.c_str(), g_settings.coverLookup, g_settings.logoOnly ? "logo" : "cover", g_settings.touch);
+    Logf("SETTINGS gps_takeover=%s flip_vertical=%d auto_fit=%d app_filter='%s' cover_lookup=%d cover_mode=%s touch=%d",
+         g_settings.gpsTakeoverAuto ? "auto" : g_settings.gpsTakeover ? "1" : "0", g_settings.flipVertical, g_settings.autoFit,
+         g_settings.appFilter.c_str(), g_settings.coverLookup, g_settings.logoOnly ? "logo" : "cover", g_settings.touch);
 }
 
 }  // namespace ep

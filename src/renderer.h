@@ -8,7 +8,9 @@ namespace ep {
 constexpr uint32_t kCanvasWidth = 800;
 constexpr uint32_t kCanvasHeight = 480;
 constexpr uint32_t kScreenWidth = 1024;
-constexpr uint32_t kScreenHeight = 640;
+// 640 with the mod. GPS takeover: 1024, like the game's own square cab screen texture, because the display only shows a
+// band of it (on the Volvo 9700 a third of the height) and the text needs those rows. Set once before the renderer starts.
+inline uint32_t kScreenHeight = 640;
 
 struct FrameView {
     const uint8_t* data = nullptr;  // BGRA, premultiplied, opaque
@@ -16,6 +18,10 @@ struct FrameView {
     uint32_t height = 0;
     uint32_t pitch = 0;
     uint64_t version = 0;
+    // GPS takeover pages (see TakeoverPage): on the map page only the now-playing bar is ours, the rest of the screen
+    // is the game's map. bar* is that bar's rectangle in texture pixels (empty: no bar, the plain map).
+    int page = 1;
+    int barX0 = 0, barY0 = 0, barX1 = 0, barY1 = 0;
 };
 
 // Starts the thread that draws the screen (Direct2D / DirectWrite into a CPU bitmap, ~15 fps).

@@ -1,7 +1,7 @@
 #pragma once
-// Default [media] app_filter. Windows: Spotify, read from the Windows media controls. Linux (Proton) build: any
-// player, because there the source is whatever the system plays (Local Radio in the browser, Spotify, ...), see
-// media_mpris.cpp.
+
+// Windows: Spotify by default (the Windows media controls list every app). Linux/Proton build: any player, i.e.
+// whatever the system plays (Local Radio in the browser, Spotify, ...), see media_mpris.cpp.
 #ifdef _MSC_VER
 #define ETSNP_DEFAULT_APP_FILTER "spotify"
 #define ETSNP_DEFAULT_APP_FILTER_W L"spotify"
@@ -15,7 +15,7 @@ namespace ep {
 
 // User settings from <plugin folder>\EtsNowPlaying.ini. Missing keys are added with their defaults.
 struct Settings {
-    bool flipVertical = true;       // [screen] flip_vertical: the game samples the screen texture upside down
+    bool flipVertical = false;      // [screen] flip_vertical: the game samples the screen texture upside down
     std::string appFilter = ETSNP_DEFAULT_APP_FILTER;  // [media] app_filter: only show media from apps containing this text ("" = any)
     bool coverLookup = true;        // [radio] cover_lookup: look up song covers for radio titles on iTunes
     bool logoOnly = false;          // [radio] cover_mode=logo: always the station logo (or your own picture), never a song cover
@@ -25,6 +25,18 @@ struct Settings {
     int autoFit = 1;                // [screen] auto_fit: 0 off, 1 fit the picture to each truck's display, 2 measure only
     bool extraSources = true;       // [radio] extra_sources: use the optional EtsNowPlaying.sources.ini
     bool textureFinder = false;     // [debug] texture_finder: developer tool (Ctrl+Shift+F6..F9), not in the default ini
+    // [screen] gps_takeover: 1 = without a CarPlay mod (ATS trucks, TruckersMP, ...), show the picture on the game's own
+    // cab screen (its 1024x1024 render target). Ctrl+Shift+F10 cycles: candidate 0, 1, ..., off (stock GPS).
+    // auto (default) = like 1, but it switches itself off as soon as a CarPlay mod's screen loads. In reverse gear the
+    // game's own screen (park/backup camera) shows for as long as the gear is in.
+    // gpsTakeover: prepared at start (1 or auto); whether it is still in use: TakeoverActive() (d3d11_hooks.h).
+    bool gpsTakeover = false;
+    bool gpsTakeoverAuto = false;
+    int gpsTakeoverPick = 0;        // [screen] gps_takeover_pick: which matching texture to use first (-1 = start off)
+    // [screen] gps_takeover_hide: displays (meshes "indices:start:base", comma separated) that share the cab screen
+    // texture but keep the game's own picture, e.g. the middle of a Volvo 9700's instrument cluster. Ctrl+Shift+F11.
+    std::wstring gpsTakeoverHide;
+    std::wstring ini;               // full path of EtsNowPlaying.ini
 };
 
 void LoadSettings(const std::wstring& dir);

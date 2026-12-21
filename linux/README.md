@@ -1,12 +1,11 @@
 # EtsNowPlaying for Linux (ETS2 / ATS under Proton)
 
-A Linux build of [EtsNowPlaying](https://github.com/jxhnch/EtsNowPlaying) by jxhnch. The radio side works like on
-Windows. The difference is the player side: on Windows the plugin reads the Windows media controls, which Wine/Proton
-doesn't have, so under Linux the "Spotify and other players" page stayed empty.
-
-This build swaps that one part (`src/media_mpris.cpp` instead of `src/media.cpp`) for the native helper
-**`coach-mpris-bridge`**, which lives in the [Linux port of Local Radio](https://github.com/KoJesko/ets2-local-radio/tree/linux/linux/bridge)
-(`linux/bridge/`). It reads the "now playing" info of your Linux desktop (MPRIS):
+The Linux build of EtsNowPlaying 2 (built on [CoachNowPlaying](https://github.com/videtess/CoachNowPlaying)'s Linux
+build). Everything works like on Windows; the difference is where the player info comes from. On Windows the plugin
+reads the Windows media controls, which Wine/Proton doesn't have, so this build swaps that one part
+(`src/media_mpris.cpp` instead of `src/media.cpp`) for the native helper **`coach-mpris-bridge`** from the
+[Linux port of Local Radio](https://github.com/KoJesko/ets2-local-radio/tree/linux/linux/bridge) (`linux/bridge/`). It
+reads the "now playing" info of your Linux desktop (MPRIS):
 
 - **Any player:** Spotify, VLC, a YouTube tab, … Title, artist, cover, progress bar and the ⏮ ⏯ ⏭ buttons work.
 - **[ETS2/ATS Local Radio](https://github.com/KoJesko/ets2-local-radio)** (Linux port): station name and logo, and the
@@ -15,14 +14,41 @@ This build swaps that one part (`src/media_mpris.cpp` instead of `src/media.cpp`
 
 The in-game radio still wins: radio on shows the radio, radio off shows what your system plays.
 
-It's the **same bridge** (same service, port and protocol) that CoachNowPlaying's Linux build uses. If that's installed
-already, EtsNowPlaying uses the running service as it is. See CoachNowPlaying's
-[README](https://github.com/KoJesko/CoachNowPlaying/blob/linux/linux/README.md) for what the bridge shows for Local Radio.
+It's the **same bridge** (service, port and protocol) as CoachNowPlaying's Linux build. If it runs already,
+EtsNowPlaying uses it as it is. See CoachNowPlaying's
+[README](https://github.com/KoJesko/CoachNowPlaying/blob/linux/linux/README.md) for what it shows for Local Radio.
+
+## Which version to use
+
+```mermaid
+flowchart TD
+    start(["Which game?"]) --> ets2{"ETS2: do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    start --> ats{"ATS: what do you drive?"}
+
+    ets2 -- "yes" --> cnp["Plugin: CoachNowPlaying"]
+    ets2 -- "no" --> etsnp2["Plugin: EtsNowPlaying"]
+    cnp --> ets2veh{"Vehicle?"}
+    etsnp2 --> ets2veh
+    ets2veh -- "coach" --> coaches["Mod: [Coaches] Car Play"]
+    ets2veh -- "truck" --> tmp{"On TruckersMP?"}
+    tmp -- "no" --> trucks["Mod: [Trucks] Car Play"]
+    tmp -- "yes (no Workshop mods)" --> nomod["No mod: picture on the<br/>game's own cab screen"]
+
+    ats -- "Road Trip car<br/>(F-150, Bronco, Challenger, RAM 1500)" --> rt["Plugin: EtsNowPlaying<br/>Mod: EtsNowPlaying Road Trip screens<br/>(tools/gen_roadtrip_mod.py)"]
+    ats -- "truck or other car" --> atsnomod["Plugin: EtsNowPlaying<br/>No mod: picture on the<br/>game's own cab screen"]
+```
+
+Only one of the two plugins can be in a game's `plugins` folder, so the plugin is chosen per game and the mod per
+vehicle. Every way keeps the backup camera: the CarPlay mods leave the game's park camera page alone, and without a mod
+the game's own screen shows while you reverse.
+
+On Linux, `./linux/install.sh` installs EtsNowPlaying and the Road Trip screens; it skips a game that has
+CoachNowPlaying.dll (see below).
 
 ## Install
 
-Needs: the game running under Proton, Python 3 with PyGObject (preinstalled on KDE/GNOME), and optionally `songrec`
-and PipeWire's `pw-record` for song recognition.
+Needs: the game under Proton, Python 3 with PyGObject (preinstalled on KDE/GNOME), and optionally `songrec` and
+PipeWire's `pw-record` for song recognition.
 
 ```bash
 sudo pacman -S songrec          # optional; Debian/Ubuntu/Fedora: see SongRec's README or its Flatpak
@@ -34,15 +60,34 @@ cd EtsNowPlaying
 The installer:
 1. **Builds the DLL** if [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) is in `~/.local/opt/`. Otherwise put
    `EtsNowPlaying.dll` from the Linux release into `linux/` first.
-2. **Copies it** into `bin/win_x64/plugins/` of **ETS2 and ATS** (each one it finds), backing up an existing build.
-3. **Starts the bridge** as a systemd user service at login (talk detection with YAMNet is optional, `NO_YAMNET=1`).
-   It uses the bridge from your clone of [Local Radio's Linux port](https://github.com/KoJesko/ets2-local-radio/tree/linux)
-   (found through its `ets2-local-radio` launcher, `~/ets2-local-radio` or `~/GitHub/ets2-local-radio`; or set
-   `BRIDGE_DIR`). Without a clone it downloads the bridge from that repo's `linux-v1.1.0` release and checks it against
-   a pinned SHA-256.
+2. **Copies it** into `bin/win_x64/plugins/` of **ETS2 and ATS** (each one it finds), backing up an existing build as
+   `EtsNowPlaying.dll.bak-<date>`. A game that has **CoachNowPlaying.dll** is skipped, because both plugins draw onto the
+   same screens; remove CoachNowPlaying there or pass `--with-coach`.
+3. **ATS:** makes the **Road Trip screens mod** from your Road Trip DLC files (`tools/gen_roadtrip_mod.py`) and puts
+   `EtsNowPlaying_RoadTrip.scs` into the game's Proton `Documents/American Truck Simulator/mod`. Enable
+   "EtsNowPlaying Road Trip screens" in the Mod Manager. Re-run the installer after a game update.
+4. **Starts the bridge** as a systemd user service at login (talk detection with YAMNet is optional, `NO_YAMNET=1`;
+   `--no-bridge` leaves a running service alone). It uses the bridge from your clone of
+   [Local Radio's Linux port](https://github.com/KoJesko/ets2-local-radio/tree/linux) (found through its
+   `ets2-local-radio` launcher, `~/ets2-local-radio` or `~/GitHub/ets2-local-radio`; or set `BRIDGE_DIR`). Without a
+   clone it downloads the bridge from that repo's `linux-v1.1.0` release and checks it against a pinned SHA-256.
 
-Don't load EtsNowPlaying together with other plugins that change the GPS screen (CoachNowPlaying,
-PrismTextureStreamer): they'd get in each other's way.
+For ETS2 trucks, subscribe to the Workshop mod
+[[Trucks] Car Play](https://steamcommunity.com/sharedfiles/filedetails/?id=3839757500) for the CarPlay screen. Without
+a CarPlay mod the picture goes onto the game's own cab screen (see the main [README](../README.md#which-screen)).
+
+## The screen without a CarPlay mod (ATS trucks, TruckersMP)
+
+The game draws its cab screen into a 1024x1024 render target; with `[screen] gps_takeover=auto` (default) the plugin
+shows its picture there instead, fitted to the display and clickable. **Ctrl+Shift+F10** moves the picture to the next
+texture that looks like a cab screen, and after the last one back to the stock GPS; `gps_takeover_pick` is the one it
+starts with. Where two displays share the texture, **Ctrl+Shift+F11** picks the one that shows the picture.
+
+Pages, like the CarPlay mods': the game's **Infotainment** button blanks the screen, and every time it comes back the
+next page shows: **Map** (the game's map with the now-playing bar), **Music**, **Trip**.
+
+**Reverse gear:** while it is engaged (and two seconds after), the game's own screen shows, so a vehicle's park/backup
+camera appears as usual. With a CarPlay mod the game does this itself.
 
 ## Settings
 
@@ -63,22 +108,24 @@ The INI is the same as on Windows, but inside the game's Proton prefix:
 
 - `diag.log` (next to the INI) says `MEDIA bridge not reachable` → `systemctl --user status coach-mpris-bridge`.
 - To see what the bridge sees: `curl http://127.0.0.1:8332/nowplaying` and `journalctl --user -u coach-mpris-bridge -f`.
+- Roll back to the previous plugin: rename the newest `EtsNowPlaying.dll.bak-<date>` in `bin/win_x64/plugins/` to
+  `EtsNowPlaying.dll`, and disable or delete `EtsNowPlaying_RoadTrip.scs`.
 
 ## Building by hand
 
 ```bash
 cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=linux/toolchain-llvm-mingw.cmake
 cmake --build build-linux
+python3 tools/gen_roadtrip_mod.py --check     # build and validate the Road Trip screens without writing them
 ```
 
-The Windows (MSVC) build is unchanged: `build.bat` still produces the original version with the Windows media
-controls and `app_filter=spotify`.
+The Windows (MSVC) build is unchanged: `build.bat` produces the version with the Windows media controls and
+`app_filter=spotify`.
 
 ## Credits
 
-[EtsNowPlaying](https://github.com/jxhnch/EtsNowPlaying) by jxhnch (MIT). The MPRIS backend and the hardening of covers,
-logos and song text come from the Linux build of [CoachNowPlaying](https://github.com/KoJesko/CoachNowPlaying/tree/linux);
-the bridge from the [Linux port of Local Radio](https://github.com/KoJesko/ets2-local-radio/tree/linux/linux/bridge). Local Radio:
-[Koenvh1/ets2-local-radio](https://github.com/Koenvh1/ets2-local-radio) (MPL-2.0), Linux port
-[KoJesko/ets2-local-radio](https://github.com/KoJesko/ets2-local-radio). Song recognition:
+[EtsNowPlaying](https://github.com/jxhnch/EtsNowPlaying) by jxhnch and [CoachNowPlaying](https://github.com/videtess/CoachNowPlaying)
+by videtess (MIT); its Linux build [KoJesko/CoachNowPlaying](https://github.com/KoJesko/CoachNowPlaying/tree/linux). The
+bridge comes from the [Linux port of Local Radio](https://github.com/KoJesko/ets2-local-radio/tree/linux/linux/bridge).
+Local Radio: [Koenvh1/ets2-local-radio](https://github.com/Koenvh1/ets2-local-radio) (MPL-2.0). Song recognition:
 [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0, used as a separate program).

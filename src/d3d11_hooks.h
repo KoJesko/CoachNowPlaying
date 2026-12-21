@@ -9,4 +9,18 @@ namespace ep {
 bool D3D11HooksInstall(bool replaceTexture, bool uploadFrames, bool touch);
 void D3D11HooksDisable();
 
+// GPS takeover: true while our picture is on the second texture of the game's screen pair, which the game fills
+// upside down (it is a flipped copy of the first), so the picture has to be drawn flipped as well.
+bool TakeoverFlip();
+
+// GPS takeover pages, like the mod's: the Infotainment button blanks the cab screen and brings it back; every time it
+// comes back (not after switching the power off) the next page shows. Map = the game's map with the now-playing bar.
+constexpr int kPageMap = 0, kPageMusic = 1, kPageTrip = 2, kPageCount = 3;
+int TakeoverPage();
+// GPS takeover in use right now: [screen] gps_takeover=1, or auto until the mod's own CarPlay screen loads.
+bool TakeoverActive();
+// Telemetry gear: true while the vehicle is in reverse. The takeover then shows the game's own cab screen (with its
+// park/backup camera) and comes back a moment after reverse is left.
+void TakeoverSetReverse(bool reversing);
+
 }  // namespace ep

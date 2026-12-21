@@ -6,8 +6,6 @@
 // interface of Linux desktops, so whatever plays on the system shows up: Spotify, a browser tab (e.g. ETS2 Local
 // Radio), a video player...
 //
-// CoachNowPlaying's Linux build uses the same bridge, so one service serves either plugin.
-//
 // Protocol (plain HTTP on 127.0.0.1, port from CNP_BRIDGE_PORT or 8332):
 //   GET /nowplaying?filter=<app_filter>   -> "key=value" lines: has, app, title, artist, album, playing,
 //                                            duration, position, cover (cover id, changes with the image)

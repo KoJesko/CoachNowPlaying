@@ -1,35 +1,19 @@
 <h1 align="center">EtsNowPlaying</h1>
 
 <p align="center">
-  <strong>See what you are listening to on your truck's GPS screen.</strong><br>
-  For Euro Truck Simulator 2 and American Truck Simulator: in-game radio and Spotify, right in the cabin.
+  <strong>See what you're listening to on your vehicle's infotainment screen.</strong><br>
+  For Euro Truck Simulator 2 and American Truck Simulator (trucks and the Road Trip cars): the game's radio, Spotify and other players.
 </p>
 
 <p align="center">
-  <a href="https://github.com/jxhnch/EtsNowPlaying/releases/latest"><img src="https://img.shields.io/github/v/release/jxhnch/EtsNowPlaying?style=flat-square&label=release&color=c9484f" alt="Latest release"></a>
-  <a href="https://github.com/jxhnch/EtsNowPlaying/releases"><img src="https://img.shields.io/github/downloads/jxhnch/EtsNowPlaying/total?style=flat-square&label=downloads&color=c9484f" alt="Total downloads"></a>
   <img src="https://img.shields.io/badge/games-ETS2%20%7C%20ATS-1a2133?style=flat-square" alt="Games: ETS2 and ATS">
+  <img src="https://img.shields.io/badge/version-2.0.0-c9484f?style=flat-square" alt="Version 2.0.0">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1a2133?style=flat-square" alt="License: MIT"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/jxhnch/EtsNowPlaying/releases/latest/download/EtsNowPlaying.dll"><img src="https://img.shields.io/badge/Download-EtsNowPlaying.dll-c9484f?style=for-the-badge" alt="Download EtsNowPlaying.dll"></a>
-</p>
-
-> [!NOTE]
-> **🐧 Linux (Proton):** this fork's `linux` branch adds a Linux build. The player page shows whatever your system plays (Spotify, a browser tab, [ETS2/ATS Local Radio](https://github.com/KoJesko/ets2-local-radio)). See **[linux/README.md](linux/README.md)**.
-
-<p align="center">
-  <b>English</b> · <a href="README.de.md">Deutsch</a>
-</p>
-
-<p align="center">
-  <a href="docs/images/radio.png"><img src="docs/images/radio.png" alt="In-game radio with song cover on the truck display" width="49%"></a>
-  <a href="docs/images/spotify.png"><img src="docs/images/spotify.png" alt="Spotify with controls on the truck display" width="49%"></a>
-</p>
-
-<p align="center">
-  <a href="#features">Features</a> ·
+  <a href="#whats-new-in-2">What's new</a> ·
+  <a href="#which-screen">Which screen</a> ·
   <a href="#install">Install</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#settings">Settings</a> ·
@@ -37,36 +21,85 @@
   <a href="#privacy-policy--terms-of-use">Privacy</a>
 </p>
 
-## Features
+## What's new in 2
 
-| | |
-|---|---|
-| **Radio** | Station, song and artist from the game's radio, with the song cover, the station logo or your own picture |
-| **Spotify and other players** | Cover, title, artist, album, progress bar and play/pause. The player can stay in the background |
-| **Switches by itself** | Radio on shows the radio, radio off shows your music player |
-| **Click to control** | Previous, play/pause, next and seeking, with the mouse, right on the screen |
-| **Fits every cabin** | The picture adapts to each vehicle's display, no setup per truck |
-| **One file** | Nothing else to install. Works with TruckersMP |
+EtsNowPlaying 2 is rebuilt on [CoachNowPlaying](https://github.com/videtess/CoachNowPlaying) by videtess, which was
+itself split off EtsNowPlaying 1.1.4. EtsNowPlaying 1.x redirected the GPS texture inside the game's code. 2.x doesn't touch game code:
+
+- **Lit like the rest of the dashboard.** With a CarPlay mod the picture is drawn by the game's own UI, like every other
+  element of that screen, instead of being pushed into the GPS texture from outside.
+- **The backup camera keeps working.** When you reverse, the game shows its park camera page as usual. Without a mod
+  the plugin hands the screen back to the game while reverse is engaged.
+- **ATS Road Trip cars**: F-150 2023, Bronco 2024, Challenger 2023 and RAM 1500 2025 get a music page and a now-playing bar
+  on their own screens, cameras included.
+- A game update can at most stop the picture from showing; the normal GPS is never switched off.
+
+Everything from 1.x stays: radio with covers and logos, Spotify and other players with buttons and seeking, logo
+mode, your own station pictures and extra song sources. The coach-only extras (passenger TV, stop announcements,
+number plate) are in CoachNowPlaying; use that one for coaches.
+
+## Which screen
+
+```mermaid
+flowchart TD
+    start(["Which game?"]) --> ets2{"ETS2: do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    start --> ats{"ATS: what do you drive?"}
+
+    ets2 -- "yes" --> cnp["Plugin: CoachNowPlaying"]
+    ets2 -- "no" --> etsnp2["Plugin: EtsNowPlaying"]
+    cnp --> ets2veh{"Vehicle?"}
+    etsnp2 --> ets2veh
+    ets2veh -- "coach" --> coaches["Mod: [Coaches] Car Play"]
+    ets2veh -- "truck" --> tmp{"On TruckersMP?"}
+    tmp -- "no" --> trucks["Mod: [Trucks] Car Play"]
+    tmp -- "yes (no Workshop mods)" --> nomod["No mod: picture on the<br/>game's own cab screen"]
+
+    ats -- "Road Trip car<br/>(F-150, Bronco, Challenger, RAM 1500)" --> rt["Plugin: EtsNowPlaying<br/>Mod: EtsNowPlaying Road Trip screens<br/>(tools/gen_roadtrip_mod.py)"]
+    ats -- "truck or other car" --> atsnomod["Plugin: EtsNowPlaying<br/>No mod: picture on the<br/>game's own cab screen"]
+```
+
+Only one of the two plugins can be in a game's `plugins` folder, so the plugin is chosen per game and the mod per
+vehicle. Every way keeps the backup camera: the CarPlay mods leave the game's park camera page alone, and without a mod
+the game's own screen shows while you reverse.
+
+| You drive | Use | What you get |
+|---|---|---|
+| **ETS2 trucks** | Workshop mod [**[Trucks] Car Play**](https://steamcommunity.com/sharedfiles/filedetails/?id=3839757500) by dias | CarPlay-style screen: map with now-playing bar, music page, arrival time as a clock time, speed limit sign |
+| **ETS2 coaches** | [**[Coaches] Car Play**](https://steamcommunity.com/sharedfiles/filedetails/?id=3838630540) with [CoachNowPlaying](https://github.com/videtess/CoachNowPlaying) (or with EtsNowPlaying, without the coach extras) | The same, plus passenger TV and announcements with CoachNowPlaying |
+| **ATS Road Trip cars** | **EtsNowPlaying Road Trip screens**, made by `tools/gen_roadtrip_mod.py` (see [Install](#install)) | Now-playing bar on the car's map page, music page, park camera unchanged |
+| **Anything else** (ATS trucks, TruckersMP, other mods) | Nothing extra | The picture on the game's own cab screen, fitted to the display and clickable |
+
+The plugin finds out by itself: as soon as a CarPlay screen loads, it uses that; otherwise it uses the game's cab
+screen (`gps_takeover=auto`).
 
 ## Install
 
 1. Close the game.
-2. [Download **`EtsNowPlaying.dll`**](https://github.com/jxhnch/EtsNowPlaying/releases/latest/download/EtsNowPlaying.dll) (all versions are on the [Releases](https://github.com/jxhnch/EtsNowPlaying/releases) page).
-3. Put it into the game's `plugins` folder. Create the folder if it does not exist. For ETS2:
+2. Put **`EtsNowPlaying.dll`** into the game's `plugins` folder (create it if it doesn't exist):
 
    ```text
    ...\Steam\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\
+   ...\Steam\steamapps\common\American Truck Simulator\bin\win_x64\plugins\
    ```
 
-   For ATS, use the same `bin\win_x64\plugins\` folder inside `American Truck Simulator`.
+3. Optional, for the screens:
+   - ETS2: subscribe to [[Trucks] Car Play](https://steamcommunity.com/sharedfiles/filedetails/?id=3839757500) and enable it.
+   - ATS Road Trip: with Python 3 installed, run this in the EtsNowPlaying folder, then enable
+     **EtsNowPlaying Road Trip screens** in the Mod Manager:
 
-4. Start the game, load your profile and sit in the cabin. The new screen replaces the GPS display.
+     ```bat
+     py tools\gen_roadtrip_mod.py
+     ```
 
-> [!TIP]
-> Still seeing the normal GPS? Restart the game once. The plugin sets itself up on the first start.
+     It reads the Road Trip DLC files on your PC and writes `EtsNowPlaying_RoadTrip.scs` into
+     `Documents\American Truck Simulator\mod`. Run it again after a game update.
+4. Start the game and confirm the message about SDK plugins.
+
+**Linux (Proton):** `./linux/install.sh` does all of this for ETS2 and ATS, see [linux/README.md](linux/README.md).
 
 > [!IMPORTANT]
-> Remove other plugins that change the GPS screen first. They would get in each other's way.
+> Load only one plugin that draws onto the cab screen: not EtsNowPlaying together with CoachNowPlaying, and don't
+> let PrismTextureStreamer take over the same screen.
 
 ## Controls
 
@@ -74,19 +107,20 @@
 |---|---|
 | **Spotify** | Just play something |
 | **Another player** | Change [`app_filter`](#settings) |
-| **Radio** | Switch on the radio in the game |
-| **Previous, play/pause, next** | Click ⏮ ⏯ ⏭ on the truck screen |
-| **Rewind or fast-forward** (Spotify) | Click or drag on the progress bar |
+| **Radio** | Switch on the radio in the game (radio on shows the radio, radio off your player) |
+| **Change the CarPlay page** | The **Infotainment Display Mode** key (bind it in Options → Controls) |
+| **Previous, play/pause, next** (without a CarPlay mod) | Click ⏮ ⏯ ⏭ on the screen; the mouse pointer must be visible (don't hold the right mouse button) |
+| **Seek** (without a CarPlay mod) | Click or drag on the progress bar |
+| **Without a CarPlay mod: other screen / stock GPS** | Ctrl+Shift+F10 cycles through the screens the picture can go on, then the stock GPS |
 
-To click, the mouse pointer has to be visible in the cabin (don't hold the right mouse button).
+CarPlay mod screens cannot be clicked in the game; there the buttons only show the player's state.
 
-Apple Music, Deezer, Tidal and Amazon Music are shown with their own names. Players are read through the Windows media controls.
-
-Song titles for radio come from the stream itself. A few stations send no titles and only show their name, see [extra song sources](#extra-song-sources).
+Apple Music, Deezer, Tidal and Amazon Music are shown with their own names. Players are read through the Windows media
+controls (on Linux through MPRIS).
 
 ## Settings
 
-The file is created on the first start (for ATS in the `American Truck Simulator` folder):
+The file is created on the first start (for ATS in the `American Truck Simulator` folder); a 1.x file is upgraded in place:
 
 ```text
 Documents\Euro Truck Simulator 2\EtsNowPlaying\EtsNowPlaying.ini
@@ -94,13 +128,15 @@ Documents\Euro Truck Simulator 2\EtsNowPlaying\EtsNowPlaying.ini
 
 | Setting | Default | What it does |
 |---|---|---|
-| `[screen] auto_fit` | `1` | Fit the picture to each vehicle's display. `0` = off |
-| `[screen] flip_vertical` | `1` | Set `0` if the picture is upside down (only used when `auto_fit=0`) |
-| `[media] app_filter` | `spotify` | Only show this app (part of its name). Empty = any media player |
+| `[screen] gps_takeover` | `auto` | Without a CarPlay mod: put the picture on the game's cab screen. `auto` = until a CarPlay screen loads, `1` = always, `0` = never |
+| `[screen] auto_fit` | `1` | Without a CarPlay mod: fit the picture to each vehicle's display. `0` = off |
+| `[screen] flip_vertical` | `0` | Set `1` if the picture is upside down (1.x's old `1` is reset once on upgrade) |
+| `[media] app_filter` | `spotify` | Only show this app (part of its name). Empty = any player |
 | `[radio] cover_lookup` | `1` | Look up song covers and station logos online. `0` = off |
 | `[radio] cover_mode` | `cover` | `cover` = song covers, or the station logo when none is found. `logo` = always the station logo |
 | `[radio] extra_sources` | `1` | Use the optional file `EtsNowPlaying.sources.ini`. `0` = never |
-| `[touch] enabled` | `1` | Mouse buttons on the screen. `0` = off |
+| `[radio] stream_titles` | `1` | Read station and song from the radio stream. `0` if joining a Convoy says "DLCs do not match" |
+| `[touch] enabled` | `1` | Without a CarPlay mod: mouse buttons on the screen. `0` = off |
 
 ## Covers, logos and your own pictures
 
@@ -110,67 +146,50 @@ For radio, the plugin shows the first of these it has:
 2. The station's **logo** from radio-browser.info.
 3. The station's **initials**.
 
-**Your own picture** for a station without a logo, or with a wrong one: name the file like the station, for example `Real Hardstyle.png`, and put it here:
-
-```text
-Documents\Euro Truck Simulator 2\EtsNowPlaying\logos\custom\
-```
-
-- The name is the station name from your `live_streams.sii`. Upper and lower case do not matter.
-- PNG, JPG, WEBP, GIF, BMP and ICO work.
-- Your picture replaces the online logo. It is read from your PC only and also works with `cover_lookup=0`.
-- Restart the game after adding a file. The plugin creates the folder, with a short note, on the first start.
+**Your own picture** for a station: name the file like the station (as in your `live_streams.sii`), e.g.
+`Real Hardstyle.png`, and put it into `Documents\Euro Truck Simulator 2\EtsNowPlaying\logos\custom\`. PNG, JPG, WEBP,
+GIF, BMP and ICO work. It replaces the online logo, is read from your PC only, and works with `cover_lookup=0` too.
+Restart the game after adding a file.
 
 ## Extra song sources
 
-*Optional.* Some stations only send the name of a **show** in their stream, not the song (Real Hardstyle Radio does this during its shows). If such a station also offers the current song on a web address, you can add it to `EtsNowPlaying.sources.ini`, next to the settings file.
-
-<details>
-<summary><b>How to add a source</b></summary>
-<br>
-
-The plugin creates the file on the first start, with one entry for Real Hardstyle Radio. For every entry you say how to recognise the station (`match`), where to ask (`url`) and where the song is inside the answer (`title`, optionally `artist`):
-
-```ini
-[Real Hardstyle]
-enabled=1
-match=realhardstyle|real hardstyle
-url=https://api.realhardstyle.com/get/nowplaying
-title=response.activeSession.rawTitle
-interval=10
-```
-
-The address is only asked while the station is playing (every 10 seconds by default). If it gives no song or cannot be reached, the title from the stream is shown as usual. If the stream already carries the song, its artist is kept.
-
-Set `enabled=0` to switch off one entry, or `extra_sources=0` in the settings file to switch off all of them.
-
-**Real Hardstyle does not play at all?** The game cannot follow the https redirect of `https://stream.realhardstyle.nl/`. Use this address in `live_streams.sii` instead:
-
-```text
-http://server-23.stream-server.nl:8326/
-```
-
-</details>
+*Optional.* Some stations only send the name of a **show**, not the song. If such a station offers the current song
+on a web address, add it to `EtsNowPlaying.sources.ini` next to the settings file. The plugin creates the file with one
+example (Real Hardstyle Radio) and explains the format inside. `enabled=0` switches off one entry, `extra_sources=0`
+all of them.
 
 ## Something wrong?
 
-Please [open an issue](https://github.com/jxhnch/EtsNowPlaying/issues) and attach the log file:
+Please open an issue and attach `Documents\Euro Truck Simulator 2\EtsNowPlaying\diag.log`. It says which way the
+picture took (`SCREEN` lines for a CarPlay mod, `TAKEOVER` lines for the cab screen) and what was playing.
 
-```text
-Documents\Euro Truck Simulator 2\EtsNowPlaying\diag.log
-```
-
-**After a game update:** a new game version can move something the plugin relies on. The plugin then leaves (or puts back) the normal GPS and tells you in a small window ("does not support this game version yet", once per game version). Check the [Releases](https://github.com/jxhnch/EtsNowPlaying/releases) page for an update. If there is none yet, open an issue with the log.
+- **Nothing on a CarPlay page:** the mod and the plugin must both be loaded; the music page shows a hint without the plugin.
+- **Without a mod, the picture is on the wrong display or missing:** Ctrl+Shift+F10 picks the next screen texture; the
+  choice for the next start is `gps_takeover_pick` in the INI.
+- **ATS Road Trip after a game update:** run `tools/gen_roadtrip_mod.py` again.
+- **Known limitation:** with `gps_takeover=auto`, the first CarPlay screen that loads switches the cab screen
+  takeover off for the rest of the session. So after driving a Road Trip car, a truck shows the picture again only
+  after a game restart.
 
 ## Build it yourself
 
-You need the Visual Studio 2022 Build Tools (C++). Run `build.bat`. The plugin is then in `build\EtsNowPlaying.dll`.
+Windows: Visual Studio (or the Build Tools) with "Desktop development with C++", then `build.bat`. The plugin is then in
+`build\EtsNowPlaying.dll`. Linux: see [linux/README.md](linux/README.md).
 
 Included are [MinHook](https://github.com/TsudaKageyu/minhook) and the SCS SDK headers, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+## Credits
+
+[EtsNowPlaying](https://github.com/jxhnch/EtsNowPlaying) by jxhnch and [CoachNowPlaying](https://github.com/videtess/CoachNowPlaying)
+by videtess, both MIT. The CarPlay Workshop mods ([Trucks] / [Coaches] Car Play) are by dias and are not part of this
+repository. The GPS takeover idea comes from [PrismTextureStreamer](https://github.com/Baldywaldy09/PrismTextureStreamer)
+by Baldywaldy09 (no code taken).
+
 ## Privacy Policy & Terms of Use
 
-**Privacy.** EtsNowPlaying has no accounts, no analytics and no telemetry of its own. It reads what is playing from the game's radio stream and the Windows media controls on your PC. For covers, logos and extra song sources it makes these web requests:
+**Privacy.** EtsNowPlaying has no accounts, no analytics and no telemetry of its own. It reads what is playing from the
+game's radio stream and the Windows media controls (Linux: the local MPRIS bridge) on your PC. For covers, logos and
+extra song sources it makes these web requests:
 
 | Purpose | Sent to | What is sent | Switch off |
 |---|---|---|---|
@@ -181,8 +200,14 @@ Included are [MinHook](https://github.com/TsudaKageyu/minhook) and the SCS SDK h
 
 As with any web request, each of these servers sees your IP address. No personal data, game data or Spotify data is sent.
 
-**To switch off all of these online requests, set both `cover_lookup=0` and `extra_sources=0`.** Your own pictures in `logos\custom` never leave your PC. Logos are cached in `Documents\Euro Truck Simulator 2\EtsNowPlaying\logos`, and `diag.log` stays on your PC unless you send it yourself.
+**To switch off all of these online requests, set both `cover_lookup=0` and `extra_sources=0`.** Your own pictures in
+`logos\custom` never leave your PC. Logos are cached in `Documents\Euro Truck Simulator 2\EtsNowPlaying\logos`, and
+`diag.log` stays on your PC unless you send it yourself. `tools/gen_roadtrip_mod.py` works offline on your game files.
 
-**Terms.** Free software under the [MIT License](LICENSE), provided "as is" without warranty. The plugin changes game code in memory: use it at your own risk and follow the rules of the servers you play on (e.g. TruckersMP). Covers and logos belong to their rights holders and are only displayed, not stored beyond the logo cache; the terms of iTunes, Deezer and radio-browser.info apply to their data. Not affiliated with SCS Software, TruckersMP, Spotify, Apple, Deezer, Tidal or Amazon.
+**Terms.** Free software under the [MIT License](LICENSE), provided "as is" without warranty. The plugin hooks the
+game's Direct3D 11 and network functions in memory (it does not change game code): use it at your own risk and follow
+the rules of the servers you play on (e.g. TruckersMP). Covers and logos belong to their rights holders and are only
+displayed, not stored beyond the logo cache; the terms of iTunes, Deezer and radio-browser.info apply to their data.
+Not affiliated with SCS Software, TruckersMP, Spotify, Apple, Deezer, Tidal or Amazon.
 
 [MIT License](LICENSE)

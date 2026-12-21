@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Builds EtsNowPlaying_RoadTrip.scs: the music page and the now-playing bar on the infotainment screens of the
+American Truck Simulator Road Trip cars, for the EtsNowPlaying plugin.
+
+ATS has no CarPlay mod like ETS2's "[Trucks] Car Play" / "[Coaches] Car Play", which carry the plugin's placeholder
+textures (/material/ui/cpc_np/*.dds, recognised by their unusual sizes). This script makes the ATS counterpart from
+the game's own files on this computer: it reads each Road Trip car's screen layout (ui/dashboard/*_gps*.sii) from
+dlc_rt_ford.scs / dlc_rt_dodge.scs and only ADDS elements to it:
+
+  * map page (UI group id 100): the now-playing bar along the bottom of the map (transparent while nothing plays);
+  * one page becomes the music page (group 300 where the car has four pages, else 200): a dark panel with a hint,
+    covered by the plugin's picture (np.dds) when the plugin runs.
+
+The park/backup camera pages (groups 910 and 911, shown by the game in reverse) and everything else stay exactly as
+the game has them, so the camera keeps working. Because the output is made from the installed game, nothing of the
+game is stored in this repository, and re-running the script after a game update picks up SCS's changes.
+
+Usage:
+  python3 tools/gen_roadtrip_mod.py                      # find ATS and its Documents folder, write into its mod folder
+  python3 tools/gen_roadtrip_mod.py --game-dir "<ATS>" --out "<file.scs>"
+  python3 tools/gen_roadtrip_mod.py --check              # only build and validate, write nothing
+
+Then enable "EtsNowPlaying Road Trip screens" in the game's Mod Manager. Standard library only.
+"""
+import argparse
+import io
+import os
+import re
+import struct
+import sys
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from scs_hashfs import HashFs  # noqa: E402
+
+MOD_VERSION = "1.0.0"
+ATS_APPID = "270880"
+
+# Vehicles with an infotainment screen, by DLC archive. Cars without one (Mustang 1967, Charger 1970, Viper GTS,
+# Crown Victoria with the shared /ui/gps.sii) are left alone: changing /ui/gps.sii would change every truck too.
+VEHICLES = {
+    "dlc_rt_ford.scs": ["ford.f150_23", "ford.bronco_24"],
+    "dlc_rt_dodge.scs": ["dodge.challengr_23", "ram.1500_25"],
+}
+
+# The plugin's placeholders: BC3, one mip, 1996 high, told apart by their width (see src/eta_screen.cpp and
+# src/screen_assets.h). Same folder and names as the ETS2 CarPlay mods, so one plugin works with all of them.
+PLACEHOLDERS = {"np": 60, "nowbar": 36}
+PH_HEIGHT = 1996
+PH_DIR = "/material/ui/cpc_np"
+
+MUSIC_ASPECT = 800 / 480    # the plugin draws its music page on an 800 x 480 canvas
+NOWBAR_ASPECT = 756 / 104   # like the coach mod's bar (texture 768 x 96)
+
+FONT = "/font/corporatesbold.font"  # in ATS base.scs
+WHITE = "/material/ui/white.mat"    # in ATS base.scs
+
+
+# ---- placeholder files -------------------------------------------------------------------------------------------
+def dds_bc3_blank(width, height):
+    """A fully transparent BC3 (DXT5) texture with one mip level, legacy DDS header."""
+    blocks = ((width + 3) // 4) * ((height + 3) // 4)
+    data_size = blocks * 16
+    hdr = bytearray(128)
+    hdr[0:4] = b"DDS "
+    struct.pack_into("<I", hdr, 4, 124)                      # header size
+    struct.pack_into("<I", hdr, 8, 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x80000)  # caps height width pixelformat mipcount linearsize
+    struct.pack_into("<I", hdr, 12, height)
+    struct.pack_into("<I", hdr, 16, width)
+    struct.pack_into("<I", hdr, 20, data_size)               # linear size
+    struct.pack_into("<I", hdr, 28, 1)                       # mip count
+    struct.pack_into("<I", hdr, 76, 32)                      # pixel format size
+    struct.pack_into("<I", hdr, 80, 0x4)                     # DDPF_FOURCC
+    hdr[84:88] = b"DXT5"
+    struct.pack_into("<I", hdr, 108, 0x1000)                 # DDSCAPS_TEXTURE
+    return bytes(hdr) + bytes(data_size)                     # all-zero blocks: alpha 0 everywhere
+
+
+def tobj(dds_path):
+    """Texture object pointing at one .dds (2D, clamp), same layout as the CarPlay mods' placeholders."""
+    p = dds_path.encode("ascii")
+    head = bytearray(48)
+    head[0:4] = bytes([0x01, 0x0A, 0xB1, 0x70])
+    struct.pack_into("<I", head, 0x14, 1)
+    head[0x18:0x20] = bytes([0x02, 0x00, 0x01, 0x01, 0x02, 0x00, 0x02, 0x02])
+    head[0x20:0x28] = bytes([0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00])
+    struct.pack_into("<I", head, 0x28, len(p))
+    return bytes(head) + p
+
+
+def mat(name):
+    return (f'effect : "ui.rfx" {{\n\ttexture : "texture" {{\n\t\tsource : "{name}.tobj"\n\t\tu_address : clamp\n'
+            f'\t\tv_address : clamp\n\t\tmip_filter : none\n\t}}\n}}\n').encode("ascii")
+
+
+# ---- SII layout ----------------------------------------------------------------------------------------------------
+UNIT_RE = re.compile(r"^(ui::\w+) : (\S+) \{(.*?)^\}", re.S | re.M)
+
+
+def units(text):
+    out = {}
+    for m in UNIT_RE.finditer(text):
+        body = m.group(3)
+
+        def field(k, body=body):
+            f = re.search(r"^\s*" + re.escape(k) + r":\s*(.*?)\s*$", body, re.M)
+            return f.group(1) if f else None
+
+        out[m.group(2)] = {
+            "kind": m.group(1), "id": field("id"), "parent": field("my_parent"), "layer": field("layer"),
+            "text": field("text") or "", "start": m.start(), "end": m.end(),
+            "rect": tuple(float(field(k)) for k in ("coords_l", "coords_r", "coords_t", "coords_b"))
+            if field("coords_l") is not None else None,
+        }
+    return out
+
+
+def validate(text, path):
+    """Balanced units, every parent exists, every group's child list matches its children."""
+    if text.count("{") != text.count("}"):
+        raise ValueError(f"{path}: unbalanced braces")
+    u = units(text)
+    for name, x in u.items():
+        if x["parent"] not in (None, "null") and x["parent"] not in u:
+            raise ValueError(f"{path}: {name} has unknown parent {x['parent']}")
+    for name, x in u.items():
+        body = text[x["start"]:x["end"]]
+        listed = re.findall(r"^\s*my_children\[\d+\]:\s*(\S+)\s*$", body, re.M)
+        count = re.search(r"^\s*my_children:\s*(\d+)\s*$", body, re.M)
+        if count is None:
+            continue
+        if int(count.group(1)) != len(listed):
+            raise ValueError(f"{path}: {name} says {count.group(1)} children but lists {len(listed)}")
+        actual = sorted(n for n, y in u.items() if y["parent"] == name)
+        if sorted(listed) != actual:
+            raise ValueError(f"{path}: children of {name} do not match their my_parent ({set(listed) ^ set(actual)})")
+    return u
+
+
+def add_children(text, group, names):
+    """Appends `names` to the child list of unit `group`."""
+    m = re.search(r"^ui::\w+ : " + re.escape(group) + r" \{.*?^\}", text, re.S | re.M)
+    block = m.group(0) if m else ""
+    c = re.search(r"^(\s*)my_children:\s*(\d+)\s*$", block, re.M)
+    if not c:
+        raise ValueError(f"{group}: no child list to add to (layout changed?)")
+    count = int(c.group(2))
+    indent = re.search(r"^(\s*)my_children:", block, re.M).group(1)
+    lines = [f"{indent}my_children[{count + i}]: {n}" for i, n in enumerate(names)]
+    last = list(re.finditer(r"^\s*my_children(\[\d+\])?:.*$", block, re.M))[-1]
+    new_block = block[:last.end()] + "\n" + "\n".join(lines) + block[last.end():]
+    new_block = re.sub(r"^(\s*)my_children:\s*\d+\s*$", rf"\g<1>my_children: {count + len(names)}", new_block, count=1,
+                       flags=re.M)
+    return text[:m.start()] + new_block + text[m.end():]
+
+
+def element(name, parent, layer, rect, text):
+    l, r, t, b = (int(round(v)) for v in rect)
+    return (f"ui::text : {name} {{\n text: \"{text}\"\n coords_l: {l}\n coords_r: {r}\n coords_t: {t}\n coords_b: {b}\n"
+            f" area_l: 1\n area_r: 0\n area_t: 0\n area_b: 1\n id: 0\n layer: {layer}\n tab: -1\n pointer: -1\n"
+            f" my_parent: {parent}\n}}\n")
+
+
+def fit(rect, aspect, margin=0.04):
+    """Largest rectangle of `aspect` (w/h) centred in `rect` (l, r, t, b; t > b), with a margin."""
+    l, r, t, b = rect
+    w, h = (r - l) * (1 - 2 * margin), (t - b) * (1 - 2 * margin)
+    if w / h > aspect:
+        w = h * aspect
+    else:
+        h = w / aspect
+    cx, cy = (l + r) / 2, (t + b) / 2
+    return (cx - w / 2, cx + w / 2, cy + h / 2, cy - h / 2)
+
+
+def usable_area(u, pages, area):
+    """The map rectangle minus the screen's own bars that lie over its edges (a full-width bar along the top or the
+    bottom, a tall bar down the left or the right), from the always-visible group (id 950) and the map page."""
+    l, r, t, b = area
+    W, H = r - l, t - b
+    owners = {n for n, x in u.items() if x["id"] == "950" and x["kind"] == "ui::group"} | {pages["100"]}
+    for x in u.values():
+        if x["parent"] not in owners or not x["rect"] or "bare_map.mat" in x["text"]:
+            continue
+        xl, xr, xt, xb = x["rect"]
+        w, h = xr - xl, xt - xb
+        if w >= 0.9 * W and h >= 0.9 * H:
+            continue  # a background behind everything
+        if w >= 0.8 * W and xb <= b + 1 and xt < (b + t) / 2:
+            b = max(b, xt)       # bar along the bottom
+        elif w >= 0.8 * W and xt >= t - 1 and xb > (b + t) / 2:
+            t = min(t, xb)       # bar along the top
+        elif h >= 0.5 * H and xl <= l + 1 and xr < (l + r) / 2:
+            l = max(l, xr)       # bar down the left
+        elif h >= 0.5 * H and xr >= r - 1 and xl > (l + r) / 2:
+            r = min(r, xl)       # bar down the right
+    return (l, r, t, b)
+
+
+def patch_screen(text, path):
+    u = validate(text, path)
+    pages = {x["id"]: n for n, x in u.items() if x["kind"] == "ui::group" and x["id"] in ("100", "200", "300", "400")}
+    if "100" not in pages:
+        raise ValueError(f"{path}: no map page (group id 100)")
+    if any(".etsnp." in n for n in u):
+        raise ValueError(f"{path}: already patched")
+    map_page = pages["100"]
+    music_page = pages["300"] if "300" in pages else pages.get("200")
+    if music_page is None:
+        raise ValueError(f"{path}: no page to use as the music page")
+    maps = [x for x in u.values() if x["parent"] == map_page and "bare_map.mat" in x["text"] and x["rect"]]
+    if not maps:
+        raise ValueError(f"{path}: the map page has no map element")
+    area = max(maps, key=lambda x: (x["rect"][1] - x["rect"][0]) * (x["rect"][2] - x["rect"][3]))["rect"]
+    area = usable_area(u, pages, area)
+    def top(page):
+        layers = [x["layer"] for x in u.values() if x["parent"] == page]
+        return max([int(v) for v in layers if v and v.lstrip("-").isdigit()] + [0])
+
+    # now-playing bar: along the bottom of the map, above everything on that page
+    l, r, t, b = area
+    w = (r - l) * (0.72 if (r - l) > (t - b) else 0.92)
+    h = w / NOWBAR_ASPECT
+    y0 = b + (t - b) * 0.04
+    bar = ((l + r - w) / 2, (l + r + w) / 2, y0 + h, y0)
+    layer_map = top(map_page) + 1
+    new = [element(".etsnp.nowbar", map_page, layer_map, bar,
+                   f"<img src={PH_DIR}/nowbar.mat xscale=stretch yscale=stretch>")]
+
+    # music page: dark panel + hint (seen only without the plugin), covered by the plugin's picture
+    pic = fit(area, MUSIC_ASPECT)
+    base = top(music_page) + 1
+    hint = ("<align hstyle=center vstyle=center><color value=FFB4B4B4>"
+            f"<font face={FONT} xscale=1.1 yscale=1.1>Music: install the EtsNowPlaying plugin</font></align>")
+    new += [
+        element(".etsnp.npbg", music_page, base, pic, f"<img src={WHITE} color=FF141414 xscale=stretch yscale=stretch>"),
+        element(".etsnp.nphint", music_page, base + 1, pic, hint),
+        element(".etsnp.np", music_page, base + 2, pic, f"<img src={PH_DIR}/np.mat xscale=stretch yscale=stretch>"),
+    ]
+    text = add_children(text, map_page, [".etsnp.nowbar"])
+    text = add_children(text, music_page, [".etsnp.npbg", ".etsnp.nphint", ".etsnp.np"])
+    end = text.rstrip().rfind("}")  # the SiiNunit's own closing brace
+    text = text[:end] + "".join(new) + text[end:]
+    validate(text, path)
+    kept = sorted(x["id"] for x in units(text).values() if x["id"] in ("910", "911"))
+    return text, {"map_page": map_page, "music_page": music_page, "camera_groups_kept": kept, "bar": bar, "music": pic}
+
+
+def gps_path(fs, vehicle):
+    sui = fs.read(f"/def/vehicle/car/{vehicle}/interior/computers.sui")
+    if sui is None:
+        return None
+    m = re.search(rb'gps_path:\s*"([^"]+)"', sui)
+    return m.group(1).decode("ascii") if m else None
+
+
+def build(game_dir, log=print):
+    files, done = {}, []
+    for archive, vehicles in VEHICLES.items():
+        path = os.path.join(game_dir, archive)
+        if not os.path.isfile(path):
+            log(f"  {archive}: not installed, skipped")
+            continue
+        fs = HashFs(path)
+        for v in vehicles:
+            gp = gps_path(fs, v)
+            if not gp or gp == "/ui/gps.sii":
+                log(f"  {v}: no own infotainment screen, skipped")
+                continue
+            raw = fs.read(gp)
+            if raw is None:
+                log(f"  {v}: {gp} not in {archive}, skipped")
+                continue
+            text, info = patch_screen(raw.decode("utf-8"), gp)
+            files[gp.lstrip("/")] = text.encode("utf-8")
+            cams = ", ".join(info["camera_groups_kept"]) or "none"
+            log(f"  {v}: {gp} - bar on {info['map_page']}, music on {info['music_page']}, camera groups kept: {cams}")
+            done.append(v)
+    if not done:
+        raise SystemExit("No Road Trip car with an infotainment screen found (dlc_rt_ford / dlc_rt_dodge).")
+    for name, width in PLACEHOLDERS.items():
+        files[f"{PH_DIR.lstrip('/')}/{name}.dds"] = dds_bc3_blank(width, PH_HEIGHT)
+        files[f"{PH_DIR.lstrip('/')}/{name}.tobj"] = tobj(f"{PH_DIR}/{name}.dds")
+        files[f"{PH_DIR.lstrip('/')}/{name}.mat"] = mat(name)
+    files["manifest.sii"] = (
+        "SiiNunit\n{\nmod_package : .package_name\n{\n"
+        f'\tpackage_version: "{MOD_VERSION}"\n'
+        '\tdisplay_name: "EtsNowPlaying Road Trip screens"\n'
+        '\tauthor: "EtsNowPlaying"\n'
+        '\tcategory[]: "interior"\n'
+        '\tdescription_file: "mod_description.txt"\n'
+        "\tmp_mod_optional: true\n}\n}\n").encode("ascii")
+    files["mod_description.txt"] = (
+        "Music page and now-playing bar for the EtsNowPlaying plugin on the infotainment screens of the Road Trip cars "
+        f"({', '.join(done)}).\n\nThe map page gets a now-playing bar, one page shows the music (song, cover, player buttons "
+        "state). Switch pages with \"Infotainment Display Mode\". The park/backup camera works as without the mod.\n\n"
+        "Made on this computer from the game's own files by EtsNowPlaying's tools/gen_roadtrip_mod.py. "
+        "Run it again after a game update.\n").encode("utf-8")
+    return files
+
+
+def write_scs(files, out):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in sorted(files):
+            z.writestr(name, files[name])
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    tmp = out + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(buf.getvalue())
+    os.replace(tmp, out)  # a running game keeps the old file open
+
+
+def find_game():
+    home = os.path.expanduser("~")
+    libs = [os.path.join(home, p) for p in (".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam")]
+    if os.name == "nt":
+        libs = [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"]
+    for lib in list(libs):
+        vdf = os.path.join(lib, "steamapps", "libraryfolders.vdf")
+        if os.path.isfile(vdf):
+            libs += re.findall(r'"path"\s+"([^"]+)"', open(vdf, encoding="utf-8", errors="replace").read())
+    for lib in libs:
+        game = os.path.join(lib.replace("\\\\", "\\"), "steamapps", "common", "American Truck Simulator")
+        if os.path.isfile(os.path.join(game, "base.scs")):
+            return game
+    return None
+
+
+def find_mod_dir(game_dir):
+    if os.name == "nt":
+        return os.path.join(os.path.expanduser("~"), "Documents", "American Truck Simulator", "mod")
+    # Proton: the Documents folder of the game's own prefix, in the Steam library the game is in
+    steamapps = os.path.dirname(os.path.dirname(os.path.abspath(game_dir)))
+    return os.path.join(steamapps, "compatdata", ATS_APPID, "pfx", "drive_c", "users", "steamuser", "Documents",
+                        "American Truck Simulator", "mod")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--game-dir", help="American Truck Simulator folder (default: found in the Steam libraries)")
+    ap.add_argument("--out", help="output .scs (default: the game's Documents mod folder)")
+    ap.add_argument("--check", action="store_true", help="build and validate only, write nothing")
+    a = ap.parse_args()
+    game = a.game_dir or find_game()
+    if not game or not os.path.isfile(os.path.join(game, "base.scs")):
+        raise SystemExit("American Truck Simulator not found - pass --game-dir")
+    print(f"ATS: {game}")
+    files = build(game)
+    if a.check:
+        print(f"OK, {len(files)} files, nothing written (--check)")
+        return
+    out = a.out or os.path.join(find_mod_dir(game), "EtsNowPlaying_RoadTrip.scs")
+    write_scs(files, out)
+    print(f"Written: {out}\nEnable \"EtsNowPlaying Road Trip screens\" in the Mod Manager.")
+
+
+if __name__ == "__main__":
+    main()
