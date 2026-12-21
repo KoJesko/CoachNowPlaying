@@ -67,7 +67,7 @@ cd EtsNowPlaying
 
 The installer:
 1. **Builds the DLL** if [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) is in `~/.local/opt/`. Otherwise download
-   `EtsNowPlaying-linux.dll` from the [release](https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0-beta.1) and
+   `EtsNowPlaying-linux.dll` from the [release](https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0) and
    save it as `linux/EtsNowPlaying.dll` first.
 2. **Copies it** into `bin/win_x64/plugins/` of **ETS2 and ATS** (each one it finds), backing up an existing build as
    `EtsNowPlaying.dll.bak-<date>`. A game that has **CoachNowPlaying.dll** is skipped, because both plugins draw onto the

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0-beta.1"><img src="https://img.shields.io/badge/Download-2.0.0%20beta%201-c9484f?style=for-the-badge" alt="Download EtsNowPlaying 2.0.0 beta 1"></a>
+  <a href="https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/Download-2.0.0-c9484f?style=for-the-badge" alt="Download EtsNowPlaying 2.0.0"></a>
 </p>
 
 <p align="center">
@@ -89,8 +89,8 @@ screen (`gps_takeover=auto`).
 ## Install
 
 1. Close the game.
-2. Download **`EtsNowPlaying-2.0.0-beta.1-windows.zip`** from the [release](https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0-beta.1)
-   (beta: not driven in the game yet, please report what you see) and unzip it.
+2. Download **`EtsNowPlaying-2.0.0-windows.zip`** from the [release](https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0)
+   and unzip it.
    Put **`EtsNowPlaying.dll`** into the game's `plugins` folder (create it if it doesn't exist):
 
    ```text
