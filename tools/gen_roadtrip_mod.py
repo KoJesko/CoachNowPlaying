@@ -283,7 +283,21 @@ def patch_screen(text, path):
     widgets = [x["rect"] for x in u.values()
                if x["rect"] and (x["parent"] == map_page or ids.get(x["parent"]) == "950")
                and "bare_map.mat" not in x["text"] and is_widget(x["rect"], area)]
-    bar = dock_rect(area, widgets, DOCK_TALL_ASPECT if tall else DOCK_ASPECT)
+    # The bottom bar may be a see-through strip above its icon row (F-150, Bronco: the map shows through it): then the
+    # dock sits right on the icons, the way it sits on the RAM's bar. The tabs' usual top is the most common one (the
+    # selected tab may stand higher).
+    dock_area = area
+    W = area[1] - area[0]
+    owners = {n for n, x in u.items() if x["id"] == "950" and x["kind"] == "ui::group"} | {map_page}
+    tops = [round(x["rect"][2]) for x in u.values()
+            if x["parent"] in owners and x["rect"] and x["kind"] != "ui::group" and "bare_map.mat" not in x["text"]
+            and (x["rect"][1] - x["rect"][0]) < 0.5 * W and x["rect"][3] <= area[3] + 2 and area[3] - 60 <= x["rect"][2] <= area[3] + 2]
+    if len(tops) >= 3:
+        icons_top = max(set(tops), key=tops.count)
+        if area[3] - icons_top > 15:
+            dock_area = (area[0], area[1], area[2], icons_top)
+            widgets = [w for w in widgets if w[3] > area[3] + 2]  # the bar's own tabs (selected Nav) do not stop the dock
+    bar = dock_rect(dock_area, widgets, DOCK_TALL_ASPECT if tall else DOCK_ASPECT)
     layer_map = top(map_page) + 1
     new = [element(".etsnp.dock", map_page, layer_map, bar,
                    f"<img src={PH_DIR}/{'docktall' if tall else 'dock'}.mat xscale=stretch yscale=stretch>")]
