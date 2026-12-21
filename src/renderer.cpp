@@ -212,6 +212,20 @@ private:
     float canvasW_ = static_cast<float>(kCanvasWidth);               // size of the layout canvas, follows the display shape
     float canvasH_ = static_cast<float>(kCanvasHeight);
     bool fitActive_ = false;
+    bool tall_ = false;  // the game shows the tall music page (RAM 1500): portrait canvas, cover above the text
+
+    // Where the music/radio page puts its parts. Wide: cover left, text column right (the original 800x480 design).
+    // Tall (600x800): the same parts stacked - cover centred at the top, the text column below it, full width.
+    struct Layout {
+        float coverX, coverY, coverS;  // cover square
+        float colX, colW;              // text column
+        float dy;                      // the column's offset from its place in the wide design
+        float ctlDx;                   // buttons' horizontal offset from the wide design
+    };
+    Layout Lay() const {
+        if (tall_) return {150.0f, 76.0f, 300.0f, 40.0f, canvasW_ - 80.0f, 316.0f, canvasW_ / 2 - 446.0f};
+        return {40.0f, 80.0f, 280.0f, kBarX, BarWidth(canvasW_), 0.0f, 0.0f};
+    }
 
     // Soft transitions: new covers and new titles fade in instead of popping.
     double now_ = 0;
@@ -443,27 +457,28 @@ void Renderer::DrawMedia(const MediaSnapshot& m, double t) {
     Text(source, 40, 24, 300, big ? 30 : 24, big ? 21 : 15, DWRITE_FONT_WEIGHT_SEMI_BOLD,
          Rgb(accent_.r, accent_.g, accent_.b, 0.95f));
 
-    DrawCover(40, 80, 280);
+    const Layout L = Lay();
+    DrawCover(L.coverX, L.coverY, L.coverS);
 
-    const float x0 = kBarX, w = BarWidth(canvasW_);  // the text column takes the width of the display
+    const float x0 = L.colX, w = L.colW, dy = L.dy;  // the text column takes the width of the display
     if (big) {
-        Text(ToWide(m.title), x0, 72, w, 130, 48, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1), true);
-        Text(ToWide(m.artist), x0, 206, w, 46, 34, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.88f));
-        Text(ToWide(m.album), x0, 256, w, 38, 26, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.62f));
+        Text(ToWide(m.title), x0, 72 + dy, w, 130, 48, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1), true);
+        Text(ToWide(m.artist), x0, 206 + dy, w, 46, 34, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.88f));
+        Text(ToWide(m.album), x0, 256 + dy, w, 38, 26, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.62f));
     } else {
-        Text(ToWide(m.title), x0, 84, w, 112, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1), true);
-        Text(ToWide(m.artist), x0, 202, w, 36, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.82f));
-        Text(ToWide(m.album), x0, 240, w, 28, 18, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.5f));
+        Text(ToWide(m.title), x0, 84 + dy, w, 112, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1), true);
+        Text(ToWide(m.artist), x0, 202 + dy, w, 36, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.82f));
+        Text(ToWide(m.album), x0, 240 + dy, w, 28, 18, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.5f));
     }
 
     if (m.duration > 1.0) {
         const TouchState ts = TouchGetState();
-        const bool dragging = ts.dragging;
-        const bool overBar = ts.hover && HitProgressBar(ts.x, ts.y, canvasW_);
+        const bool dragging = !tall_ && ts.dragging;
+        const bool overBar = !tall_ && ts.hover && HitProgressBar(ts.x, ts.y, canvasW_);  // no touch on the tall page
         float frac = static_cast<float>(std::clamp(m.PositionNow() / m.duration, 0.0, 1.0));
         if (dragging) frac = ts.dragFrac;
         const double pos = frac * m.duration;
-        const float py = kBarY - (overBar || dragging ? 2.0f : 0.0f), ph = kBarH + (overBar || dragging ? 4.0f : 0.0f);
+        const float py = kBarY + dy - (overBar || dragging ? 2.0f : 0.0f), ph = kBarH + (overBar || dragging ? 4.0f : 0.0f);
         Fill(D2D1::RoundedRect(D2D1::RectF(x0, py, x0 + w, py + ph), 4, 4), Rgb(1, 1, 1, 0.16f));
         if (frac > 0.002f) {
             Fill(D2D1::RoundedRect(D2D1::RectF(x0, py, x0 + std::max(w * frac, ph), py + ph), 4, 4),
@@ -496,9 +511,12 @@ void Renderer::FillTriangle(D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c) {
 // Previous / play-pause / next. They react to the mouse (beta touch): hover grows them, a click makes them dip.
 void Renderer::DrawControls(const MediaSnapshot& m) {
     const TouchState ts = TouchGetState();
-    const Button hovered = ts.hover ? HitTestButtons(ts.x, ts.y) : Button::None;
-    const bool flash = ts.clickTick && GetTickCount64() - ts.clickTick < 220;
+    const Button hovered = !tall_ && ts.hover ? HitTestButtons(ts.x, ts.y) : Button::None;
+    const bool flash = !tall_ && ts.clickTick && GetTickCount64() - ts.clickTick < 220;
     const Button clicked = flash ? HitTestButtons(ts.clickX, ts.clickY) : Button::None;
+    // The buttons keep their places in the wide design (touch_layout.h); a tall page moves them as a group.
+    const Layout L = Lay();
+    rt_->SetTransform(D2D1::Matrix3x2F::Translation(L.ctlDx, L.dy) * drawTransform_);
 
     for (const ButtonSpec& b : kButtons) {
         const bool main = b.id == Button::PlayPause;
@@ -528,6 +546,7 @@ void Renderer::DrawControls(const MediaSnapshot& m) {
         }
     }
     Text(m.playing ? L"Playing" : L"Paused", 556, 406, 200, 28, 18, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.55f));
+    rt_->SetTransform(drawTransform_);
 }
 
 // The mouse pointer on the screen (beta touch), so you can see where the plugin thinks you are pointing.
@@ -599,8 +618,9 @@ void Renderer::DrawRadio(const RadioSnapshot& r, double t) {
     Text(L"RADIO", 140, 22, 100, 28, 15, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1, 0.6f), false,
          DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
-    // Left: the song's cover, or the station's initials while there is none.
-    const float lx = 40, ly = 80, ls = 280;
+    // Left (tall page: top): the song's cover, or the station's initials while there is none.
+    const Layout L = Lay();
+    const float lx = L.coverX, ly = L.coverY, ls = L.coverS;
     if (cover_) {
         DrawCover(lx, ly, ls);
     } else {
@@ -626,7 +646,7 @@ void Renderer::DrawRadio(const RadioSnapshot& r, double t) {
     // after a few seconds), the station name stands in, with a moving "looking for the track" bar below it for
     // the first 5 seconds. After that (or when the station only sends its own name) just the station name stays.
     // New text fades in when it changes.
-    const float x0 = 360, w = canvasW_ - x0 - 40;  // the text column takes the width of the display
+    const float x0 = L.colX, w = L.colW, dy = L.dy;  // the text column takes the width of the display
     const std::string key = hasSong ? raw : "station:" + stationUtf8;
     if (key != titleKey_) {
         titleKey_ = key;
@@ -636,17 +656,17 @@ void Renderer::DrawRadio(const RadioSnapshot& r, double t) {
     textAlpha_ = fade;
     const float rise = (1.0f - fade) * 10.0f;  // text slides up a little while it fades in
     if (hasSong) {
-        Text(song, x0, 84 + rise, w, 112, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1), true);
-        Text(artist, x0, 202 + rise, w, 36, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.82f));
+        Text(song, x0, 84 + dy + rise, w, 112, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1), true);
+        Text(artist, x0, 202 + dy + rise, w, 36, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.82f));
     } else {
-        Text(ToWide(stationUtf8), x0, 84 + rise, w, 112, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1), true);
+        Text(ToWide(stationUtf8), x0, 84 + dy + rise, w, 112, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1), true);
         const bool stationSaidNothing = !raw.empty() && titleIsStation;
         if (!stationSaidNothing && r.ageMs < 5000) {
             const int dots = static_cast<int>(t * 2.5) % 4;
-            Text(std::wstring(L"Looking for the track") + std::wstring(static_cast<size_t>(dots), L'.'), x0, 202, w, 30, 20,
+            Text(std::wstring(L"Looking for the track") + std::wstring(static_cast<size_t>(dots), L'.'), x0, 202 + dy, w, 30, 20,
                  DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.55f));
             // Indeterminate progress bar: a soft highlight sweeping over a faint track.
-            const float by = 242, bh = 4;
+            const float by = 242 + dy, bh = 4;
             Fill(D2D1::RoundedRect(D2D1::RectF(x0, by, x0 + w, by + bh), 2, 2), Rgb(1, 1, 1, 0.12f * textAlpha_));
             rt_->PushAxisAlignedClip(D2D1::RectF(x0, by, x0 + w, by + bh), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             float sweep = static_cast<float>(std::fmod(t * 0.7, 1.4)) - 0.2f;
@@ -660,7 +680,8 @@ void Renderer::DrawRadio(const RadioSnapshot& r, double t) {
     for (int i = 0; i < 9; ++i) {
         float h = 8.0f + 26.0f * static_cast<float>(0.5 + 0.5 * std::sin(t * (3.0 + i * 0.7) + i * 1.3));
         float x = x0 + i * 22.0f;
-        Fill(D2D1::RoundedRect(D2D1::RectF(x, 372 - h, x + 12, 372), 3, 3), Rgb(accent_.r, accent_.g, accent_.b, 0.9f));
+        Fill(D2D1::RoundedRect(D2D1::RectF(x, 372 + dy - h, x + 12, 372 + dy), 3, 3),
+             Rgb(accent_.r, accent_.g, accent_.b, 0.9f));
     }
 
     // The station is the least important part: one small line at the bottom.
@@ -674,7 +695,7 @@ void Renderer::DrawRadio(const RadioSnapshot& r, double t) {
     add(ToWide(r.genre));
     add(ToWide(r.country));
     if (!r.bitrate.empty()) add(ToWide(r.bitrate) + L" kbps");
-    Text(meta, x0, 408, w, 24, 16, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.42f));
+    Text(meta, x0, 408 + dy, w, 24, 16, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.42f));
     textAlpha_ = 1.0f;
 }
 
@@ -685,9 +706,10 @@ void Renderer::DrawIdle(double t) {
     accent_.g = Lerp(accent_.g, target.g, 0.12f);
     accent_.b = Lerp(accent_.b, target.b, 0.12f);
     Background(accent_);
-    Text(Clock(), 0, 120, canvasW_, 150, 120, DWRITE_FONT_WEIGHT_LIGHT, Rgb(1, 1, 1, 0.92f), false,
+    const float dy = tall_ ? (canvasH_ - kCanvasHeight) / 2 : 0.0f;  // tall page: the clock in the middle
+    Text(Clock(), 0, 120 + dy, canvasW_, 150, 120, DWRITE_FONT_WEIGHT_LIGHT, Rgb(1, 1, 1, 0.92f), false,
          DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    Text(L"Nothing playing", 0, 290, canvasW_, 36, 22, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.45f), false,
+    Text(L"Nothing playing", 0, 290 + dy, canvasW_, 36, 22, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.45f), false,
          DWRITE_TEXT_ALIGNMENT_CENTER);
     (void)t;
 }
@@ -840,6 +862,15 @@ void Renderer::Frame(double t) {
     } else {
         uiTransform_ = D2D1::Matrix3x2F::Scale(static_cast<float>(kScreenWidth) / kCanvasWidth,
                                                static_cast<float>(kScreenHeight) / kCanvasHeight);
+    }
+    // Tall music page (Road Trip screens mod, RAM 1500): the mod stretches our texture onto a 600x800 element, so the
+    // canvas has that shape and the texture is scaled to it unevenly; on screen the picture comes out undistorted.
+    tall_ = !fit.valid && ScreenTall();
+    if (tall_) {
+        canvasW_ = static_cast<float>(kTallCanvasWidth);
+        canvasH_ = static_cast<float>(kTallCanvasHeight);
+        uiTransform_ = D2D1::Matrix3x2F::Scale(static_cast<float>(kScreenWidth) / kTallCanvasWidth,
+                                               static_cast<float>(kScreenHeight) / kTallCanvasHeight);
     }
     // The 800x480 design area sits in the middle of a taller canvas; a wider canvas simply gets wider text.
     drawTransform_ = D2D1::Matrix3x2F::Translation(0, fit.valid ? static_cast<float>(fit.designOffsetY) : 0.0f) * uiTransform_;

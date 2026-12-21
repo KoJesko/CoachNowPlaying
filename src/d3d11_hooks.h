@@ -19,6 +19,8 @@ constexpr int kPageMap = 0, kPageMusic = 1, kPageTrip = 2, kPageCount = 3;
 int TakeoverPage();
 // GPS takeover in use right now: [screen] gps_takeover=1, or auto until the mod's own CarPlay screen loads.
 bool TakeoverActive();
+// The music page the game draws right now is the tall placeholder (portrait layout, see screen_assets.h).
+bool ScreenTall();
 // Telemetry gear: true while the vehicle is in reverse. The takeover then shows the game's own cab screen (with its
 // park/backup camera) and comes back a moment after reverse is left.
 void TakeoverSetReverse(bool reversing);

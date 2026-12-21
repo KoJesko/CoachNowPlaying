@@ -33,7 +33,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scs_hashfs import HashFs  # noqa: E402
 
-MOD_VERSION = "1.0.0"
+MOD_VERSION = "1.1.0"
 ATS_APPID = "270880"
 
 # Vehicles with an infotainment screen, by DLC archive. Cars without one (Mustang 1967, Charger 1970, Viper GTS,
@@ -45,11 +45,12 @@ VEHICLES = {
 
 # The plugin's placeholders: BC3, one mip, 1996 high, told apart by their width (see src/eta_screen.cpp and
 # src/screen_assets.h). Same folder and names as the ETS2 CarPlay mods, so one plugin works with all of them.
-PLACEHOLDERS = {"np": 60, "nowbar": 36}
+PLACEHOLDERS = {"np": 60, "nowbar": 36, "nptall": 100}  # nptall: music page on a tall (portrait) screen
 PH_HEIGHT = 1996
 PH_DIR = "/material/ui/cpc_np"
 
 MUSIC_ASPECT = 800 / 480    # the plugin draws its music page on an 800 x 480 canvas
+MUSIC_TALL_ASPECT = 600 / 800  # ... and on 600 x 800 for nptall (RAM 1500: its screen is taller than wide)
 NOWBAR_ASPECT = 756 / 104   # like the coach mod's bar (texture 768 x 96)
 
 FONT = "/font/corporatesbold.font"  # in ATS base.scs
@@ -197,9 +198,21 @@ def usable_area(u, pages, area):
     return (l, r, t, b)
 
 
+def is_widget(rect, area):
+    """A small element over the lower half of the map (speed limit, compass, ...): the bar must not cover it. Full-width
+    bars are handled by usable_area(); backgrounds and overlays that span most of the screen are not widgets."""
+    l, r, t, b = area
+    xl, xr, xt, xb = rect
+    w, h = xr - xl, xt - xb
+    if w <= 0 or h <= 0 or w >= 0.5 * (r - l) or h >= 0.5 * (t - b):
+        return False
+    return xr > l and xl < r and xb < (t + b) / 2 and xt > b
+
+
 def patch_screen(text, path):
     u = validate(text, path)
     pages = {x["id"]: n for n, x in u.items() if x["kind"] == "ui::group" and x["id"] in ("100", "200", "300", "400")}
+    ids = {n: x["id"] for n, x in u.items() if x["kind"] == "ui::group"}
     if "100" not in pages:
         raise ValueError(f"{path}: no map page (group id 100)")
     if any(".etsnp." in n for n in u):
@@ -217,25 +230,46 @@ def patch_screen(text, path):
         layers = [x["layer"] for x in u.values() if x["parent"] == page]
         return max([int(v) for v in layers if v and v.lstrip("-").isdigit()] + [0])
 
-    # now-playing bar: along the bottom of the map, above everything on that page
+    # now-playing bar: along the bottom of the map, above everything on that page, and above the small widgets the
+    # screen shows there (the RAM 1500's speed limit sits in the bottom right corner of its map)
     l, r, t, b = area
     w = (r - l) * (0.72 if (r - l) > (t - b) else 0.92)
     h = w / NOWBAR_ASPECT
     y0 = b + (t - b) * 0.04
     bar = ((l + r - w) / 2, (l + r + w) / 2, y0 + h, y0)
+    widgets = [x["rect"] for x in u.values()
+               if x["rect"] and (x["parent"] == map_page or ids.get(x["parent"]) == "950")
+               and "bare_map.mat" not in x["text"] and is_widget(x["rect"], area)]
+    moved = True
+    while moved:
+        moved = False
+        for wl, wr, wt, wb in widgets:
+            if wl < bar[1] and wr > bar[0] and wb < bar[2] and wt > bar[3]:  # overlaps: put the bar just above it
+                y0 = wt + (t - b) * 0.015
+                bar = (bar[0], bar[1], y0 + h, y0)
+                moved = True
     layer_map = top(map_page) + 1
     new = [element(".etsnp.nowbar", map_page, layer_map, bar,
                    f"<img src={PH_DIR}/nowbar.mat xscale=stretch yscale=stretch>")]
 
-    # music page: dark panel + hint (seen only without the plugin), covered by the plugin's picture
-    pic = fit(area, MUSIC_ASPECT)
+    # music page: dark panel + hint (seen only without the plugin), covered by the plugin's picture. A tall screen gets
+    # the tall placeholder, which the plugin draws in portrait. Their layer stays below the park camera's (groups
+    # 910/911), which the game shows over the page while reversing; layers count across groups, so the picture used to
+    # cover the camera.
+    tall = (area[2] - area[3]) > (area[1] - area[0])
+    pic = fit(area, MUSIC_TALL_ASPECT if tall else MUSIC_ASPECT)
+    cam = [int(x["layer"]) for x in u.values()
+           if ids.get(x["parent"]) in ("910", "911") and x["layer"] and x["layer"].lstrip("-").isdigit()]
     base = top(music_page) + 1
+    cap = min(cam) - 1 if cam else None
+    lay = [base, base + 1, base + 2] if cap is None else [min(base + i, cap) for i in range(3)]
     hint = ("<align hstyle=center vstyle=center><color value=FFB4B4B4>"
             f"<font face={FONT} xscale=1.1 yscale=1.1>Music: install the EtsNowPlaying plugin</font></align>")
     new += [
-        element(".etsnp.npbg", music_page, base, pic, f"<img src={WHITE} color=FF141414 xscale=stretch yscale=stretch>"),
-        element(".etsnp.nphint", music_page, base + 1, pic, hint),
-        element(".etsnp.np", music_page, base + 2, pic, f"<img src={PH_DIR}/np.mat xscale=stretch yscale=stretch>"),
+        element(".etsnp.npbg", music_page, lay[0], pic, f"<img src={WHITE} color=FF141414 xscale=stretch yscale=stretch>"),
+        element(".etsnp.nphint", music_page, lay[1], pic, hint),
+        element(".etsnp.np", music_page, lay[2], pic,
+                f"<img src={PH_DIR}/{'nptall' if tall else 'np'}.mat xscale=stretch yscale=stretch>"),
     ]
     text = add_children(text, map_page, [".etsnp.nowbar"])
     text = add_children(text, music_page, [".etsnp.npbg", ".etsnp.nphint", ".etsnp.np"])
@@ -243,7 +277,8 @@ def patch_screen(text, path):
     text = text[:end] + "".join(new) + text[end:]
     validate(text, path)
     kept = sorted(x["id"] for x in units(text).values() if x["id"] in ("910", "911"))
-    return text, {"map_page": map_page, "music_page": music_page, "camera_groups_kept": kept, "bar": bar, "music": pic}
+    return text, {"map_page": map_page, "music_page": music_page, "camera_groups_kept": kept, "bar": bar, "music": pic,
+                  "tall": tall, "music_layers": lay, "camera_min_layer": min(cam) if cam else None}
 
 
 def gps_path(fs, vehicle):
@@ -274,7 +309,9 @@ def build(game_dir, log=print):
             text, info = patch_screen(raw.decode("utf-8"), gp)
             files[gp.lstrip("/")] = text.encode("utf-8")
             cams = ", ".join(info["camera_groups_kept"]) or "none"
-            log(f"  {v}: {gp} - bar on {info['map_page']}, music on {info['music_page']}, camera groups kept: {cams}")
+            log(f"  {v}: {gp} - bar on {info['map_page']} at {tuple(round(c) for c in info['bar'])}, "
+                f"music on {info['music_page']}{' (tall)' if info['tall'] else ''} at layers {info['music_layers']} "
+                f"(camera from layer {info['camera_min_layer']}), camera groups kept: {cams}")
             done.append(v)
     if not done:
         raise SystemExit("No Road Trip car with an infotainment screen found (dlc_rt_ford / dlc_rt_dodge).")

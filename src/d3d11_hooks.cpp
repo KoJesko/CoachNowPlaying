@@ -76,6 +76,9 @@ bool g_placeholderSrgb = false;
 
 constexpr int kMaxSwap = 8;
 std::atomic<ID3D11ShaderResourceView*> g_swap[kMaxSwap];  // the game's views of the placeholder
+std::atomic<bool> g_swapTall[kMaxSwap];                    // ... and whether that view is of the tall placeholder
+std::atomic<bool> g_screenTall{false};                     // the view bound last was a tall one
+bool g_placeholderTall = false;                            // the placeholder in g_placeholder is the tall one
 
 uint64_t g_screenUploaded = 0;
 ID3D11Texture2D* g_screenUploadedTo = nullptr;
@@ -107,7 +110,8 @@ void LogDesc(const char* what, const D3D11_TEXTURE2D_DESC& d, bool hasInit) {
 // and the deliberately odd size 60x1996 that no game texture uses. The game creates it without data (it streams the
 // pixels in later), so it can only be recognised by its description: every field has to match.
 bool IsPlaceholder(const D3D11_TEXTURE2D_DESC* d) {
-    return d->Width == kPlaceholderWidth && d->Height == kPlaceholderHeight && d->ArraySize == 1 && d->MipLevels == 1 &&
+    return (d->Width == kPlaceholderWidth || d->Width == kPlaceholderTallWidth) && d->Height == kPlaceholderHeight &&
+           d->ArraySize == 1 && d->MipLevels == 1 &&
            d->SampleDesc.Count == 1 && d->Usage == D3D11_USAGE_DEFAULT && d->BindFlags == D3D11_BIND_SHADER_RESOURCE &&
            d->CPUAccessFlags == 0 && d->MiscFlags == 0 &&
            (d->Format == DXGI_FORMAT_BC3_UNORM || d->Format == DXGI_FORMAT_BC3_UNORM_SRGB ||
@@ -131,20 +135,26 @@ bool IsGpsRenderTarget(const D3D11_TEXTURE2D_DESC* d) {
             d->Format == DXGI_FORMAT_R8G8B8A8_TYPELESS);
 }
 
-bool IsSwapSrv(ID3D11ShaderResourceView* s) {
-    for (auto& slot : g_swap) {
-        if (slot.load(std::memory_order_relaxed) == s) return true;
+int SwapSlot(ID3D11ShaderResourceView* s) {
+    for (size_t i = 0; i < kMaxSwap; ++i) {
+        if (g_swap[i].load(std::memory_order_relaxed) == s) return static_cast<int>(i);
     }
-    return false;
+    return -1;
 }
 
-void AddSwapSrv(ID3D11ShaderResourceView* s) {
-    for (auto& slot : g_swap) {
-        if (slot.load() == s) return;
+bool IsSwapSrv(ID3D11ShaderResourceView* s) { return SwapSlot(s) >= 0; }
+
+void AddSwapSrv(ID3D11ShaderResourceView* s, bool tall = false) {
+    for (size_t i = 0; i < kMaxSwap; ++i) {
+        if (g_swap[i].load() == s) {
+            g_swapTall[i].store(tall);
+            return;
+        }
     }
-    for (auto& slot : g_swap) {
+    for (size_t i = 0; i < kMaxSwap; ++i) {
         ID3D11ShaderResourceView* expected = nullptr;
-        if (slot.compare_exchange_strong(expected, s)) return;
+        g_swapTall[i].store(tall);  // before the view appears in its slot: a bind never sees the old flag
+        if (g_swap[i].compare_exchange_strong(expected, s)) return;
     }
     Logf("SCREEN too many views of the placeholder, ignoring one");
 }
@@ -190,6 +200,7 @@ void OnPlaceholderCreated(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& d, ID3D
     g_placeholder = placeholder;
     g_placeholder->AddRef();
     g_placeholderSrgb = IsSrgbFormat(d.Format);
+    g_placeholderTall = !g_takeover && d.Width == kPlaceholderTallWidth;
     Logf("SCREEN our %ux%u texture created next to the game's placeholder %p (thread %lu)", nd.Width, nd.Height,
          static_cast<void*>(placeholder), GetCurrentThreadId());
     FitReset("new screen texture");  // a new truck / reload: measure the display again
@@ -219,9 +230,9 @@ void OnPlaceholderViewCreated(ID3D11Device* dev, ID3D11ShaderResourceView* gameV
     g_ourSrvAtomic = ours;
     TouchSetScreenView(ours);
     if (old) old->Release();  // leaked bind slots keep their own reference
-    AddSwapSrv(gameView);
-    Logf("SCREEN game view %p of the placeholder will show our texture (%s)", static_cast<void*>(gameView),
-         srgb ? "sRGB" : "linear");
+    AddSwapSrv(gameView, g_placeholderTall);
+    Logf("SCREEN game view %p of the placeholder will show our texture (%s%s)", static_cast<void*>(gameView),
+         srgb ? "sRGB" : "linear", g_placeholderTall ? ", tall music page" : "");
 }
 
 // ---- GPS takeover ---------------------------------------------------------------------------------------------------
@@ -1250,8 +1261,12 @@ void STDMETHODCALLTYPE HookPSSetSRV(ID3D11DeviceContext* ctx, UINT start, UINT n
         bool isScreen[128];
         for (UINT i = 0; i < n; ++i) {
             ID3D11ShaderResourceView* s = srvsIn[i];
-            isScreen[i] = ours && s && IsSwapSrv(s);
-            if (isScreen[i]) g_screenBoundTick.store(GetTickCount64(), std::memory_order_relaxed);
+            const int slot = ours && s ? SwapSlot(s) : -1;
+            isScreen[i] = slot >= 0;
+            if (isScreen[i]) {
+                g_screenBoundTick.store(GetTickCount64(), std::memory_order_relaxed);
+                g_screenTall.store(g_swapTall[slot].load(std::memory_order_relaxed), std::memory_order_relaxed);
+            }
             ID3D11ShaderResourceView* rep = isScreen[i] ? ours : EtaSwapFor(s);
             if (rep) {
                 if (!any) {
@@ -1663,6 +1678,8 @@ int TakeoverPage() { return g_page.load(std::memory_order_relaxed); }
 
 namespace ep {
 bool TakeoverActive() { return g_takeover.load(std::memory_order_relaxed); }
+
+bool ScreenTall() { return !g_takeover.load(std::memory_order_relaxed) && g_screenTall.load(std::memory_order_relaxed); }
 
 void TakeoverSetVehicle(const std::string& vehicleId) {
     std::string id;
