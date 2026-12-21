@@ -60,8 +60,11 @@ std::atomic<bool> g_reverse{false};
 std::atomic<ULONGLONG> g_reverseUntil{0};
 std::atomic<bool> g_cameraVehicle{false};  // the current vehicle is listed in [screen] reverse_camera
 
+// Reversing in a vehicle with a backup camera (and 2 s after): the game's own picture shows. Without a mod that is the
+// whole cab screen; with the Road Trip screens mod the music picture stays unswapped, so the mod's transparent
+// placeholder lets the camera page show through (the music page's layer is above the camera's on most cars).
 bool PassThroughForCamera() {
-    if (!g_takeover.load(std::memory_order_relaxed) || !g_cameraVehicle.load(std::memory_order_relaxed)) return false;
+    if (!g_cameraVehicle.load(std::memory_order_relaxed)) return false;
     if (g_reverse.load(std::memory_order_relaxed)) return true;
     const ULONGLONG until = g_reverseUntil.load(std::memory_order_relaxed);
     return until != 0 && GetTickCount64() < until;
@@ -1702,7 +1705,7 @@ void TakeoverSetVehicle(const std::string& vehicleId) {
 
 void TakeoverSetReverse(bool reversing) {
     if (reversing) {
-        if (!g_reverse.exchange(true) && g_takeover.load() && g_cameraVehicle.load())
+        if (!g_reverse.exchange(true) && g_cameraVehicle.load())
             Logf("TAKEOVER reverse gear: the game's screen (park camera) shows");
         return;
     }

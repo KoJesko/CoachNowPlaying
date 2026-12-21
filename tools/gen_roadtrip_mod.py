@@ -8,8 +8,9 @@ the game's own files on this computer: it reads each Road Trip car's screen layo
 dlc_rt_ford.scs / dlc_rt_dodge.scs and only ADDS elements to it:
 
   * map page (UI group id 100): the now-playing bar along the bottom of the map (transparent while nothing plays);
-  * one page becomes the music page (group 300 where the car has four pages, else 200): a dark panel with a hint,
-    covered by the plugin's picture (np.dds) when the plugin runs.
+  * one page becomes the music page (group 300 where the car has four pages, else 200): the plugin's picture (np.dds,
+    or nptall.dds on a tall screen), transparent until the plugin draws on it. While reversing in one of these cars the
+    plugin leaves it transparent, so the camera page shows.
 
 The park/backup camera pages (groups 910 and 911, shown by the game in reverse) and everything else stay exactly as
 the game has them, so the camera keeps working. Because the output is made from the installed game, nothing of the
@@ -53,8 +54,6 @@ MUSIC_ASPECT = 800 / 480    # the plugin draws its music page on an 800 x 480 ca
 MUSIC_TALL_ASPECT = 600 / 800  # ... and on 600 x 800 for nptall (RAM 1500: its screen is taller than wide)
 NOWBAR_ASPECT = 756 / 104   # like the coach mod's bar (texture 768 x 96)
 
-FONT = "/font/corporatesbold.font"  # in ATS base.scs
-WHITE = "/material/ui/white.mat"    # in ATS base.scs
 
 
 # ---- placeholder files -------------------------------------------------------------------------------------------
@@ -252,27 +251,19 @@ def patch_screen(text, path):
     new = [element(".etsnp.nowbar", map_page, layer_map, bar,
                    f"<img src={PH_DIR}/nowbar.mat xscale=stretch yscale=stretch>")]
 
-    # music page: dark panel + hint (seen only without the plugin), covered by the plugin's picture. A tall screen gets
-    # the tall placeholder, which the plugin draws in portrait. Their layer stays below the park camera's (groups
-    # 910/911), which the game shows over the page while reversing; layers count across groups, so the picture used to
-    # cover the camera.
+    # music page: the plugin's picture, just above the page's own background. A tall screen gets the tall placeholder,
+    # which the plugin draws in portrait. Nothing opaque of ours goes there: the page background sits right below the
+    # park camera's layers (groups 910/911, shown over the page while reversing) on most cars and layers count across
+    # groups, so the picture is above the camera. While reversing the plugin leaves the placeholder transparent instead.
     tall = (area[2] - area[3]) > (area[1] - area[0])
     pic = fit(area, MUSIC_TALL_ASPECT if tall else MUSIC_ASPECT)
     cam = [int(x["layer"]) for x in u.values()
            if ids.get(x["parent"]) in ("910", "911") and x["layer"] and x["layer"].lstrip("-").isdigit()]
-    base = top(music_page) + 1
-    cap = min(cam) - 1 if cam else None
-    lay = [base, base + 1, base + 2] if cap is None else [min(base + i, cap) for i in range(3)]
-    hint = ("<align hstyle=center vstyle=center><color value=FFB4B4B4>"
-            f"<font face={FONT} xscale=1.1 yscale=1.1>Music: install the EtsNowPlaying plugin</font></align>")
-    new += [
-        element(".etsnp.npbg", music_page, lay[0], pic, f"<img src={WHITE} color=FF141414 xscale=stretch yscale=stretch>"),
-        element(".etsnp.nphint", music_page, lay[1], pic, hint),
-        element(".etsnp.np", music_page, lay[2], pic,
-                f"<img src={PH_DIR}/{'nptall' if tall else 'np'}.mat xscale=stretch yscale=stretch>"),
-    ]
+    lay = [top(music_page) + 1]
+    new += [element(".etsnp.np", music_page, lay[0], pic,
+                    f"<img src={PH_DIR}/{'nptall' if tall else 'np'}.mat xscale=stretch yscale=stretch>")]
     text = add_children(text, map_page, [".etsnp.nowbar"])
-    text = add_children(text, music_page, [".etsnp.npbg", ".etsnp.nphint", ".etsnp.np"])
+    text = add_children(text, music_page, [".etsnp.np"])
     end = text.rstrip().rfind("}")  # the SiiNunit's own closing brace
     text = text[:end] + "".join(new) + text[end:]
     validate(text, path)
