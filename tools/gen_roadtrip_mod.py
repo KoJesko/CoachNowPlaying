@@ -8,8 +8,8 @@ the game's own files on this computer: it reads each Road Trip car's screen layo
 dlc_rt_ford.scs / dlc_rt_dodge.scs and only ADDS elements to it:
 
   * map page (UI group id 100): the now-playing dock on the screen's bottom bar, full width (transparent while nothing plays);
-  * one page becomes the music page (group 300 where the car has four pages, else 200): the plugin's picture (np.dds,
-    or nptall.dds on a tall screen), transparent until the plugin draws on it. While reversing in one of these cars the
+  * one page becomes the music page (group 300 where the car has four pages, else 200): the plugin's picture over the
+    whole free area (np_a<k>.dds, its width tells the plugin the shape), transparent until the plugin draws on it. While reversing in one of these cars the
     plugin leaves it transparent, so the camera page shows.
 
 The park/backup camera pages (groups 910 and 911, shown by the game in reverse) and everything else stay exactly as
@@ -34,7 +34,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scs_hashfs import HashFs  # noqa: E402
 
-MOD_VERSION = "1.1.0"
+MOD_VERSION = "1.2.0"
 ATS_APPID = "270880"
 
 # Vehicles with an infotainment screen, by DLC archive. Cars without one (Mustang 1967, Charger 1970, Viper GTS,
@@ -46,12 +46,13 @@ VEHICLES = {
 
 # The plugin's placeholders: BC3, one mip, 1996 high, told apart by their width (see src/eta_screen.cpp and
 # src/screen_assets.h). Same folder and names as the ETS2 CarPlay mods, so one plugin works with all of them.
-PLACEHOLDERS = {"np": 60, "nptall": 100, "dock": 108, "docktall": 116}  # *tall: for a tall (portrait) screen
+PLACEHOLDERS = {"dock": 108, "docktall": 116}  # the dock; docktall for a tall (portrait) screen
+# The music page fills each car's free screen area; its placeholder np_a<k> is 400 + 4k wide, k = round(shape x 50),
+# shape = width / height of the element. The plugin reads the shape from that width (src/screen_assets.h).
+SHAPE_BASE = 400
 PH_HEIGHT = 1996
 PH_DIR = "/material/ui/cpc_np"
 
-MUSIC_ASPECT = 800 / 480    # the plugin draws its music page on an 800 x 480 canvas
-MUSIC_TALL_ASPECT = 600 / 800  # ... and on 600 x 800 for nptall (RAM 1500: its screen is taller than wide)
 DOCK_ASPECT = 1344 / 96      # the now-playing dock: the plugin's texture is 1344 x 96 ...
 DOCK_TALL_ASPECT = 768 / 108  # ... and 768 x 108 on a tall screen
 
@@ -258,16 +259,19 @@ def patch_screen(text, path):
     new = [element(".etsnp.dock", map_page, layer_map, bar,
                    f"<img src={PH_DIR}/{'docktall' if tall else 'dock'}.mat xscale=stretch yscale=stretch>")]
 
-    # music page: the plugin's picture, just above the page's own background. A tall screen gets the tall placeholder,
-    # which the plugin draws in portrait. Nothing opaque of ours goes there: the page background sits right below the
-    # park camera's layers (groups 910/911, shown over the page while reversing) on most cars and layers count across
-    # groups, so the picture is above the camera. While reversing the plugin leaves the placeholder transparent instead.
-    pic = fit(area, MUSIC_TALL_ASPECT if tall else MUSIC_ASPECT)
+    # music page: the plugin's picture over the whole free area, just above the page's own background; its placeholder
+    # tells the plugin the shape (wide layout, or portrait when taller than wide). Nothing opaque of ours goes there:
+    # the page background sits right below the park camera's layers (groups 910/911, shown over the page while
+    # reversing) on most cars and layers count across groups, so the picture is above the camera. While reversing the
+    # plugin leaves the placeholder transparent instead.
+    k = round((area[1] - area[0]) / (area[2] - area[3]) * 50)
+    music_ph = (f"np_a{k}", SHAPE_BASE + 4 * k)
+    pic = fit(area, k / 50, margin=0.0)
     cam = [int(x["layer"]) for x in u.values()
            if ids.get(x["parent"]) in ("910", "911") and x["layer"] and x["layer"].lstrip("-").isdigit()]
     lay = [top(music_page) + 1]
     new += [element(".etsnp.np", music_page, lay[0], pic,
-                    f"<img src={PH_DIR}/{'nptall' if tall else 'np'}.mat xscale=stretch yscale=stretch>")]
+                    f"<img src={PH_DIR}/{music_ph[0]}.mat xscale=stretch yscale=stretch>")]
     text = add_children(text, map_page, [".etsnp.dock"])
     text = add_children(text, music_page, [".etsnp.np"])
     end = text.rstrip().rfind("}")  # the SiiNunit's own closing brace
@@ -275,7 +279,8 @@ def patch_screen(text, path):
     validate(text, path)
     kept = sorted(x["id"] for x in units(text).values() if x["id"] in ("910", "911"))
     return text, {"map_page": map_page, "music_page": music_page, "camera_groups_kept": kept, "bar": bar, "music": pic,
-                  "tall": tall, "music_layers": lay, "camera_min_layer": min(cam) if cam else None}
+                  "tall": tall, "music_layers": lay, "camera_min_layer": min(cam) if cam else None,
+                  "music_placeholder": music_ph}
 
 
 def gps_path(fs, vehicle):
@@ -288,6 +293,7 @@ def gps_path(fs, vehicle):
 
 def build(game_dir, log=print):
     files, done = {}, []
+    placeholders = dict(PLACEHOLDERS)
     for archive, vehicles in VEHICLES.items():
         path = os.path.join(game_dir, archive)
         if not os.path.isfile(path):
@@ -305,14 +311,16 @@ def build(game_dir, log=print):
                 continue
             text, info = patch_screen(raw.decode("utf-8"), gp)
             files[gp.lstrip("/")] = text.encode("utf-8")
+            placeholders[info["music_placeholder"][0]] = info["music_placeholder"][1]
             cams = ", ".join(info["camera_groups_kept"]) or "none"
             log(f"  {v}: {gp} - bar on {info['map_page']} at {tuple(round(c) for c in info['bar'])}, "
-                f"music on {info['music_page']}{' (tall)' if info['tall'] else ''} at layers {info['music_layers']} "
+                f"music on {info['music_page']} ({info['music_placeholder'][0]}, "
+                f"{tuple(round(c) for c in info['music'])}) at layers {info['music_layers']} "
                 f"(camera from layer {info['camera_min_layer']}), camera groups kept: {cams}")
             done.append(v)
     if not done:
         raise SystemExit("No Road Trip car with an infotainment screen found (dlc_rt_ford / dlc_rt_dodge).")
-    for name, width in PLACEHOLDERS.items():
+    for name, width in placeholders.items():
         files[f"{PH_DIR.lstrip('/')}/{name}.dds"] = dds_bc3_blank(width, PH_HEIGHT)
         files[f"{PH_DIR.lstrip('/')}/{name}.tobj"] = tobj(f"{PH_DIR}/{name}.dds")
         files[f"{PH_DIR.lstrip('/')}/{name}.mat"] = mat(name)

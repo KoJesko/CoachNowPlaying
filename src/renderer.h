@@ -7,7 +7,7 @@ namespace ep {
 // kScreenWidth x kScreenHeight, through a transform that fits it onto the real shape of the truck's display.
 constexpr uint32_t kCanvasWidth = 800;
 constexpr uint32_t kCanvasHeight = 480;
-// Tall music page (portrait screens such as the RAM 1500, nptall placeholder): the layout canvas is 600 x 800.
+// Tall music page (portrait screens such as the RAM 1500): the portrait design is 600 x 800.
 constexpr uint32_t kTallCanvasWidth = 600;
 constexpr uint32_t kTallCanvasHeight = 800;
 constexpr uint32_t kScreenWidth = 1024;

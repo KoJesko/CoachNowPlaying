@@ -212,10 +212,11 @@ private:
     float canvasW_ = static_cast<float>(kCanvasWidth);               // size of the layout canvas, follows the display shape
     float canvasH_ = static_cast<float>(kCanvasHeight);
     bool fitActive_ = false;
-    bool tall_ = false;  // the game shows the tall music page (RAM 1500): portrait canvas, cover above the text
+    bool tall_ = false;  // the music page is taller than wide (RAM 1500): portrait canvas, cover above the text
 
     // Where the music/radio page puts its parts. Wide: cover left, text column right (the original 800x480 design).
-    // Tall (600x800): the same parts stacked - cover centred at the top, the text column below it, full width.
+    // Tall (about 600x800, centred in a taller canvas): the same parts stacked - cover centred at the top, the text
+    // column below it, full width.
     struct Layout {
         float coverX, coverY, coverS;  // cover square
         float colX, colW;              // text column
@@ -223,7 +224,7 @@ private:
         float ctlDx;                   // buttons' horizontal offset from the wide design
     };
     Layout Lay() const {
-        if (tall_) return {150.0f, 76.0f, 300.0f, 40.0f, canvasW_ - 80.0f, 316.0f, canvasW_ / 2 - 446.0f};
+        if (tall_) return {canvasW_ / 2 - 150.0f, 76.0f, 300.0f, 40.0f, canvasW_ - 80.0f, 316.0f, canvasW_ / 2 - 446.0f};
         return {40.0f, 80.0f, 280.0f, kBarX, BarWidth(canvasW_), 0.0f, 0.0f};
     }
 
@@ -706,7 +707,7 @@ void Renderer::DrawIdle(double t) {
     accent_.g = Lerp(accent_.g, target.g, 0.12f);
     accent_.b = Lerp(accent_.b, target.b, 0.12f);
     Background(accent_);
-    const float dy = tall_ ? (canvasH_ - kCanvasHeight) / 2 : 0.0f;  // tall page: the clock in the middle
+    const float dy = tall_ ? (kTallCanvasHeight - kCanvasHeight) / 2.0f : 0.0f;  // tall page: the clock in the middle
     Text(Clock(), 0, 120 + dy, canvasW_, 150, 120, DWRITE_FONT_WEIGHT_LIGHT, Rgb(1, 1, 1, 0.92f), false,
          DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     Text(L"Nothing playing", 0, 290 + dy, canvasW_, 36, 22, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.45f), false,
@@ -863,17 +864,30 @@ void Renderer::Frame(double t) {
         uiTransform_ = D2D1::Matrix3x2F::Scale(static_cast<float>(kScreenWidth) / kCanvasWidth,
                                                static_cast<float>(kScreenHeight) / kCanvasHeight);
     }
-    // Tall music page (Road Trip screens mod, RAM 1500): the mod stretches our texture onto a 600x800 element, so the
-    // canvas has that shape and the texture is scaled to it unevenly; on screen the picture comes out undistorted.
-    tall_ = !fit.valid && ScreenTall();
-    if (tall_) {
-        canvasW_ = static_cast<float>(kTallCanvasWidth);
-        canvasH_ = static_cast<float>(kTallCanvasHeight);
-        uiTransform_ = D2D1::Matrix3x2F::Scale(static_cast<float>(kScreenWidth) / kTallCanvasWidth,
-                                               static_cast<float>(kScreenHeight) / kTallCanvasHeight);
+    // Road Trip screens mod: the music page fills the car's screen, and the mod stretches our texture onto it. Its
+    // placeholder tells the shape, so the canvas gets that shape (the texture is scaled to it unevenly and the picture
+    // comes out undistorted): wider than tall = the wide design with a wider text column, taller = the portrait one
+    // (at least 800 high, centred).
+    const float aspect = fit.valid ? 0.0f : ScreenAspect();
+    tall_ = aspect > 0.0f && aspect < 1.0f;
+    float tallShift = 0.0f;
+    if (aspect > 0.0f) {
+        if (!tall_) {
+            canvasW_ = kCanvasHeight * aspect;
+            canvasH_ = static_cast<float>(kCanvasHeight);
+        } else if (aspect >= static_cast<float>(kTallCanvasWidth) / kTallCanvasHeight) {
+            canvasW_ = kTallCanvasHeight * aspect;
+            canvasH_ = static_cast<float>(kTallCanvasHeight);
+        } else {
+            canvasW_ = static_cast<float>(kTallCanvasWidth);
+            canvasH_ = kTallCanvasWidth / aspect;
+            tallShift = (canvasH_ - kTallCanvasHeight) / 2;
+        }
+        uiTransform_ = D2D1::Matrix3x2F::Scale(static_cast<float>(kScreenWidth) / canvasW_,
+                                               static_cast<float>(kScreenHeight) / canvasH_);
     }
     // The 800x480 design area sits in the middle of a taller canvas; a wider canvas simply gets wider text.
-    drawTransform_ = D2D1::Matrix3x2F::Translation(0, fit.valid ? static_cast<float>(fit.designOffsetY) : 0.0f) * uiTransform_;
+    drawTransform_ = D2D1::Matrix3x2F::Translation(0, fit.valid ? static_cast<float>(fit.designOffsetY) : tallShift) * uiTransform_;
     rt_->SetTransform(drawTransform_);
     bool buttons = false;
     page_ = TakeoverActive() ? TakeoverPage() : kPageMusic;

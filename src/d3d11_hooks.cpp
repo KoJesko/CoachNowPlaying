@@ -83,20 +83,21 @@ std::atomic<ULONGLONG> g_takeoverSince{0};    // the takeover (re)started: only 
 std::atomic<unsigned> g_vehicleSerial{0};     // counts vehicle changes
 std::atomic<unsigned> g_pausedSerial{0};      // ... the count when the takeover paused
 std::atomic<unsigned> g_seqAtVehicle{0};      // g_gpsSeq at the last vehicle change: newer cab screens are its own
-// The mod's music placeholders (np / nptall) and the game's views of them: kept apart from the takeover's own lists,
-// which forget them, so the mod's picture can come back after a pause.
+// The mod's music placeholders (np, np_a<k>, ...) and the game's views of them: kept apart from the takeover's own
+// lists, which forget them, so the mod's picture can come back after a pause.
 constexpr int kMaxMod = 8;
 std::atomic<ID3D11ShaderResourceView*> g_modViews[kMaxMod];
-std::atomic<bool> g_modViewTall[kMaxMod];
-ID3D11Texture2D* g_modPlaceholder[2] = {nullptr, nullptr};  // [0] np, [1] nptall (one reference each, g_screenMx)
-D3D11_TEXTURE2D_DESC g_modDesc[2] = {};
+std::atomic<float> g_modViewAspect[kMaxMod];
+ID3D11Texture2D* g_modPlaceholder[kMaxMod] = {};  // one reference each, g_screenMx; the newest is g_modNewest
+D3D11_TEXTURE2D_DESC g_modDesc[kMaxMod] = {};
+int g_modNewest = -1;
 bool g_placeholderSrgb = false;
 
 constexpr int kMaxSwap = 8;
 std::atomic<ID3D11ShaderResourceView*> g_swap[kMaxSwap];  // the game's views of the placeholder
-std::atomic<bool> g_swapTall[kMaxSwap];                    // ... and whether that view is of the tall placeholder
-std::atomic<bool> g_screenTall{false};                     // the view bound last was a tall one
-bool g_placeholderTall = false;                            // the placeholder in g_placeholder is the tall one
+std::atomic<float> g_swapAspect[kMaxSwap];                 // ... and the music page shape of that view (0 = standard)
+std::atomic<float> g_screenAspect{0.0f};                   // shape of the view bound last
+float g_placeholderAspect = 0.0f;                          // shape of the placeholder in g_placeholder
 
 uint64_t g_screenUploaded = 0;
 ID3D11Texture2D* g_screenUploadedTo = nullptr;
@@ -128,7 +129,7 @@ void LogDesc(const char* what, const D3D11_TEXTURE2D_DESC& d, bool hasInit) {
 // and the deliberately odd size 60x1996 that no game texture uses. The game creates it without data (it streams the
 // pixels in later), so it can only be recognised by its description: every field has to match.
 bool IsPlaceholder(const D3D11_TEXTURE2D_DESC* d) {
-    return (d->Width == kPlaceholderWidth || d->Width == kPlaceholderTallWidth) && d->Height == kPlaceholderHeight &&
+    return IsMusicPlaceholderWidth(d->Width) && d->Height == kPlaceholderHeight &&
            d->ArraySize == 1 && d->MipLevels == 1 &&
            d->SampleDesc.Count == 1 && d->Usage == D3D11_USAGE_DEFAULT && d->BindFlags == D3D11_BIND_SHADER_RESOURCE &&
            d->CPUAccessFlags == 0 && d->MiscFlags == 0 &&
@@ -162,16 +163,16 @@ int SwapSlot(ID3D11ShaderResourceView* s) {
 
 bool IsSwapSrv(ID3D11ShaderResourceView* s) { return SwapSlot(s) >= 0; }
 
-void AddSwapSrv(ID3D11ShaderResourceView* s, bool tall = false) {
+void AddSwapSrv(ID3D11ShaderResourceView* s, float aspect = 0.0f) {
     for (size_t i = 0; i < kMaxSwap; ++i) {
         if (g_swap[i].load() == s) {
-            g_swapTall[i].store(tall);
+            g_swapAspect[i].store(aspect);
             return;
         }
     }
     for (size_t i = 0; i < kMaxSwap; ++i) {
         ID3D11ShaderResourceView* expected = nullptr;
-        g_swapTall[i].store(tall);  // before the view appears in its slot: a bind never sees the old flag
+        g_swapAspect[i].store(aspect);  // before the view appears in its slot: a bind never sees the old value
         if (g_swap[i].compare_exchange_strong(expected, s)) return;
     }
     Logf("SCREEN too many views of the placeholder, ignoring one");
@@ -218,7 +219,7 @@ void OnPlaceholderCreated(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& d, ID3D
     g_placeholder = placeholder;
     g_placeholder->AddRef();
     g_placeholderSrgb = IsSrgbFormat(d.Format);
-    g_placeholderTall = !g_takeover && d.Width == kPlaceholderTallWidth;
+    g_placeholderAspect = g_takeover ? 0.0f : PlaceholderAspect(d.Width);
     Logf("SCREEN our %ux%u texture created next to the game's placeholder %p (thread %lu)", nd.Width, nd.Height,
          static_cast<void*>(placeholder), GetCurrentThreadId());
     FitReset("new screen texture");  // a new truck / reload: measure the display again
@@ -248,9 +249,9 @@ void OnPlaceholderViewCreated(ID3D11Device* dev, ID3D11ShaderResourceView* gameV
     g_ourSrvAtomic = ours;
     TouchSetScreenView(ours);
     if (old) old->Release();  // leaked bind slots keep their own reference
-    AddSwapSrv(gameView, g_placeholderTall);
+    AddSwapSrv(gameView, g_placeholderAspect);
     Logf("SCREEN game view %p of the placeholder will show our texture (%s%s)", static_cast<void*>(gameView),
-         srgb ? "sRGB" : "linear", g_placeholderTall ? ", tall music page" : "");
+         srgb ? "sRGB" : "linear", g_placeholderAspect > 0.0f ? (g_placeholderAspect < 1.0f ? ", tall music page" : ", wide music page") : "");
 }
 
 // ---- GPS takeover ---------------------------------------------------------------------------------------------------
@@ -419,21 +420,20 @@ void GpsCycle() {
     GpsSelect(next, "Ctrl+Shift+F10");
 }
 
-bool IsModView(ID3D11ShaderResourceView* s, bool* tall = nullptr) {
+bool IsModView(ID3D11ShaderResourceView* s) {
     for (int i = 0; i < kMaxMod; ++i) {
         if (g_modViews[i].load(std::memory_order_relaxed) == s) {
-            if (tall) *tall = g_modViewTall[i].load(std::memory_order_relaxed);
             return true;
         }
     }
     return false;
 }
 
-void ModViewAdd(ID3D11ShaderResourceView* s, bool tall) {
+void ModViewAdd(ID3D11ShaderResourceView* s, float aspect) {
     if (IsModView(s)) return;
     for (int i = 0; i < kMaxMod; ++i) {
         ID3D11ShaderResourceView* expected = nullptr;
-        g_modViewTall[i].store(tall);
+        g_modViewAspect[i].store(aspect);
         if (g_modViews[i].compare_exchange_strong(expected, s)) return;
     }
 }
@@ -447,21 +447,27 @@ void ModViewForget(ID3D11ShaderResourceView* s) {
 
 // The game made one of the mod's music placeholders: remember it (the takeover may replace g_placeholder later).
 void ModPlaceholderAdd(const D3D11_TEXTURE2D_DESC& d, ID3D11Texture2D* tex) {
-    const int k = d.Width == kPlaceholderTallWidth ? 1 : 0;
     std::lock_guard<std::mutex> lock(g_screenMx);
+    int k = -1;
+    for (int i = 0; i < kMaxMod && k < 0; ++i) {  // a free slot or one the game has let go of
+        if (!g_modPlaceholder[i] || OnlyWeHold(g_modPlaceholder[i])) k = i;
+    }
+    if (k < 0) k = (g_modNewest + 1) % kMaxMod;
     if (g_modPlaceholder[k]) g_modPlaceholder[k]->Release();
     g_modPlaceholder[k] = tex;
     tex->AddRef();
     g_modDesc[k] = d;
+    g_modNewest = k;
 }
 
-int ModPlaceholderIndex(ID3D11Resource* res) {
-    if (!res) return -1;
+// The music page shape of a view's resource if it is one of the mod's placeholders, else a negative number.
+float ModPlaceholderAspect(ID3D11Resource* res) {
+    if (!res) return -1.0f;
     std::lock_guard<std::mutex> lock(g_screenMx);
-    for (int k = 0; k < 2; ++k) {
-        if (g_modPlaceholder[k] && res == g_modPlaceholder[k]) return k;
+    for (int k = 0; k < kMaxMod; ++k) {
+        if (g_modPlaceholder[k] && res == g_modPlaceholder[k]) return PlaceholderAspect(g_modDesc[k].Width);
     }
-    return -1;
+    return -1.0f;
 }
 
 // The mod's music page shows our picture again: our texture next to its placeholder, and its views swapped.
@@ -470,11 +476,9 @@ void ModScreenRestore() {
     D3D11_TEXTURE2D_DESC d{};
     {
         std::lock_guard<std::mutex> lock(g_screenMx);
-        for (int k = 1; k >= 0 && !ph; --k) {
-            if (g_modPlaceholder[k]) {
-                ph = g_modPlaceholder[k];
-                d = g_modDesc[k];
-            }
+        if (g_modNewest >= 0 && g_modPlaceholder[g_modNewest]) {
+            ph = g_modPlaceholder[g_modNewest];
+            d = g_modDesc[g_modNewest];
         }
         if (ph) ph->AddRef();
     }
@@ -488,7 +492,7 @@ void ModScreenRestore() {
             if (!v) continue;
             {
                 std::lock_guard<std::mutex> lock(g_screenMx);
-                g_placeholderTall = g_modViewTall[i].load();
+                g_placeholderAspect = g_modViewAspect[i].load();
             }
             OnPlaceholderViewCreated(dev, v, nullptr);  // the view is only a key here, never used
         }
@@ -515,7 +519,7 @@ void TakeoverResume() {
     ClearSwapSrvs();  // the mod's views: its placeholder stays transparent until the mod is drawn again
     {
         std::lock_guard<std::mutex> lock(g_screenMx);
-        g_screenTall = false;
+        g_screenAspect = 0.0f;
         g_gpsShown = nullptr;
         g_gpsManual = false;
         g_gpsSkip = std::max(0, GetSettings().gpsTakeoverPick);
@@ -1407,7 +1411,7 @@ void STDMETHODCALLTYPE HookPSSetSRV(ID3D11DeviceContext* ctx, UINT start, UINT n
             isScreen[i] = slot >= 0;
             if (isScreen[i]) {
                 g_screenBoundTick.store(GetTickCount64(), std::memory_order_relaxed);
-                g_screenTall.store(g_swapTall[slot].load(std::memory_order_relaxed), std::memory_order_relaxed);
+                g_screenAspect.store(g_swapAspect[slot].load(std::memory_order_relaxed), std::memory_order_relaxed);
             }
             ID3D11ShaderResourceView* rep = isScreen[i] ? ours : EtaSwapFor(s);
             if (rep && !isScreen[i] && takeoverNow)
@@ -1476,18 +1480,18 @@ HRESULT STDMETHODCALLTYPE HookCreateSRV(ID3D11Device* dev, ID3D11Resource* res,
             std::lock_guard<std::mutex> lock(g_mx);
             g_srvCache.erase(*out);
         }
-        const int mod = ModPlaceholderIndex(res);
+        const float mod = ModPlaceholderAspect(res);
         bool isPlaceholder = false;
-        if (res && mod < 0) {
+        if (res && mod < 0.0f) {
             std::lock_guard<std::mutex> lock(g_screenMx);
             isPlaceholder = res == g_placeholder;
         }
-        if (mod >= 0) {  // a view of the mod's music page (np / nptall)
-            ModViewAdd(*out, mod == 1);
+        if (mod >= 0.0f) {  // a view of the mod's music page (np, np_a<k>, ...)
+            ModViewAdd(*out, mod);
             if (!g_takeover) {
                 {
                     std::lock_guard<std::mutex> lock(g_screenMx);
-                    g_placeholderTall = mod == 1;
+                    g_placeholderAspect = mod;
                 }
                 OnPlaceholderViewCreated(dev, *out, desc);
             }
@@ -1838,7 +1842,9 @@ int TakeoverPage() { return g_page.load(std::memory_order_relaxed); }
 namespace ep {
 bool TakeoverActive() { return g_takeover.load(std::memory_order_relaxed); }
 
-bool ScreenTall() { return !g_takeover.load(std::memory_order_relaxed) && g_screenTall.load(std::memory_order_relaxed); }
+float ScreenAspect() {
+    return g_takeover.load(std::memory_order_relaxed) ? 0.0f : g_screenAspect.load(std::memory_order_relaxed);
+}
 
 void TakeoverSetVehicle(const std::string& vehicleId) {
     static std::string last;
