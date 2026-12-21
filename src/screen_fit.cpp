@@ -831,8 +831,20 @@ void Recompute() {
     // taller display, taller canvas (the layout stays centred vertically). It then fills the display completely.
     const double aspect = W / H, designAspect = static_cast<double>(kCanvasWidth) / kCanvasHeight;
     double cw = kCanvasWidth, ch = kCanvasHeight;
-    if (aspect >= designAspect) cw = std::min(kCanvasHeight * aspect, 1400.0);
-    else ch = std::min(kCanvasWidth / aspect, 1100.0);
+    const bool tall = aspect < 1.0;  // portrait (phone mounts): the RAM 1500's portrait design, cover above the text
+    if (tall) {
+        if (aspect >= static_cast<double>(kTallCanvasWidth) / kTallCanvasHeight) {
+            ch = kTallCanvasHeight;
+            cw = kTallCanvasHeight * aspect;
+        } else {
+            cw = kTallCanvasWidth;
+            ch = kTallCanvasWidth / aspect;
+        }
+    } else if (aspect >= designAspect) {
+        cw = std::min(kCanvasHeight * aspect, 1400.0);
+    } else {
+        ch = std::min(kCanvasWidth / aspect, 1100.0);
+    }
     const double s = std::min(W / cw, H / ch);  // physical units per canvas unit
 
     auto toTexel = [&](double cx, double cy, double& tx, double& ty) {
@@ -869,7 +881,8 @@ void Recompute() {
     inv[5] = -(inv[1] * m[4] + inv[3] * m[5]);
     g_fit.canvasW = cw;
     g_fit.canvasH = ch;
-    g_fit.designOffsetY = (ch - kCanvasHeight) / 2.0;
+    g_fit.tall = tall;
+    g_fit.designOffsetY = tall ? (ch - kTallCanvasHeight) / 2.0 : (ch - kCanvasHeight) / 2.0;
     g_fit.fromGeometry = true;
     g_fit.valid = true;
     Logf("FIT result%s: display aspect %.3f (%s; mesh says %.3f, camera measurement %s) -> layout canvas %.0f x %.0f | texture window "

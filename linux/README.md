@@ -91,7 +91,8 @@ The game draws its cab screen into a 1024x1024 render target; with `[screen] gps
 shows its picture there instead, fitted to the display and clickable. **Ctrl+Shift+F10** moves the picture to the next
 texture that looks like a cab screen, and after the last one back to the stock GPS; `gps_takeover_pick` is the one it
 starts with. Where two displays share the texture, **Ctrl+Shift+F11** picks the one that shows the picture; on a car
-with one screen (phone mounts) it switches between the picture and the game's navigation. The choice is kept per
+with one screen (phone mounts) it switches between the picture and the game's navigation, and so does the
+Infotainment button there. Portrait screens (phones) get the portrait layout, like the RAM 1500's. The choice is kept per
 vehicle, and a display showing the game's navigation gets the now-playing strip along its bottom.
 
 Pages, like the CarPlay mods': the game's **Infotainment** button blanks the screen, and every time it comes back the

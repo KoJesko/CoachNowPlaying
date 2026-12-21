@@ -27,6 +27,7 @@ struct ScreenFit {
     // The design area (800x480 units, where the buttons are) sits at x = 0, y = designOffsetY inside it.
     double canvasW = 800, canvasH = 480;
     double designOffsetY = 0;
+    bool tall = false;  // portrait display: the portrait design (600x800 units) sits at y = designOffsetY
 };
 
 // The part of the texture that is really visible on screen, measured by the coarse screen scan (touch.cpp).

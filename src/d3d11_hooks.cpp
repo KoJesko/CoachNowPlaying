@@ -697,6 +697,10 @@ void* g_curRt = nullptr;                // render target bound now (resource poi
 void* g_carplayRt = nullptr;            // ... when the CarPlay display was drawn
 int g_overlaysHidden = 0;               // for the log
 bool g_carplayDrawn = false;            // a display showing CarPlay was drawn in this frame
+bool g_displayDrawn = false;            // the only display (one-screen vehicle) was drawn in this frame, whatever it shows
+std::atomic<int> g_vehicleDisplays{0};  // most displays seen at once since the vehicle changed
+std::atomic<bool> g_phoneOnly{false};   // one display, drawn into a portrait target: a phone mount (Mustang, Charger)
+ScreenDraw g_singleDraw{};              // that one display (kept when the game swaps its screen texture)
 bool g_dashBound = false;               // the CarPlay display's render target was bound in this frame
 std::unordered_map<UINT, uint32_t> g_minIndex;  // first vertex index of the quad batch at each start (g_quadIb)
 ID3D11Buffer* g_minIndexIb = nullptr;
@@ -989,6 +993,19 @@ bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
     // Hidden only once the display is known by its position (see LoadHidden).
     const bool hidden = ql.ok && d.px1 > d.px0 && !g_hidden.empty() && IsHidden(d);
     if (hidden) g_hiddenDraw = d;
+    if (ql.ok && d.px1 > d.px0) {
+        const int n = static_cast<int>(g_draws.size());
+        if (n > g_vehicleDisplays.load(std::memory_order_relaxed)) g_vehicleDisplays.store(n, std::memory_order_relaxed);
+        g_phoneOnly.store(g_vehicleDisplays.load(std::memory_order_relaxed) == 1 && d.rtH > d.rtW, std::memory_order_relaxed);
+        if (g_phoneOnly.load(std::memory_order_relaxed)) {
+            // Phone mount: the Infotainment button switches it between CarPlay and the game's picture (see
+            // OnScreenCameBack), so the press is watched on this display whatever it shows. (One-screen trucks are
+            // landscape and keep their pages: music, trip, map.)
+            g_singleDraw = d;
+            g_displayDrawn = true;
+            g_carplayRt = g_curRt;
+        }
+    }
     if (!hidden) g_carplayDrawn = true;
     if (!hidden && ql.ok && d.px1 > d.px0) {  // the CarPlay display: overlays drawn after it inside this rectangle go
         g_carplayRectOk = true;
@@ -1128,8 +1145,9 @@ void PageDetect() {
         state = 0;
         return;
     }
-    const bool blankNow = g_dashBound && !g_carplayDrawn;
-    if (g_carplayDrawn) {
+    const bool shownNow = g_phoneOnly.load(std::memory_order_relaxed) ? g_displayDrawn : g_carplayDrawn;
+    const bool blankNow = g_dashBound && !shownNow;
+    if (shownNow) {
         if (state == 2) OnScreenCameBack(since);  // not if the power went off while it was blank
         if (state != 0) Logf("TAKEOVER page detect: CarPlay display back (was %s)", state == 2 ? "blank" : "briefly gone");
         state = 0;
@@ -1178,13 +1196,14 @@ void GpsCycleDisplays() {
                                       [&](const HiddenEntry& e) { return e.d == d && (e.vehicle.empty() || e.hash == veh); }),
                        g_hidden.end());
     };
-    if (g_draws.empty()) {
+    const bool single = g_draws.size() == 1 || (g_draws.empty() && g_vehicleDisplays.load() == 1);
+    if (g_draws.empty() && !single) {
         Logf("TAKEOVER Ctrl+Shift+F11: no display uses this screen yet");
         return;
     }
-    if (g_draws.size() == 1) {
+    if (single) {
         // One screen (phone mounts): CarPlay <-> the game's own picture with the now-playing strip.
-        const ScreenDraw d = g_draws[0];
+        const ScreenDraw d = g_draws.empty() ? g_singleDraw : g_draws[0];
         const bool wasHidden = IsHidden(d);
         forget(d);
         if (!wasHidden) g_hidden.push_back({d, vehicle, veh});
@@ -1354,6 +1373,11 @@ void OnScreenCameBack(ULONGLONG blankSince) {
     const ULONGLONG off = EtaElectricOffTick();
     if (off != 0 && off + 1000 >= blankSince) {  // switched off while (or just before) the screen was blank
         Logf("TAKEOVER the screen came back after the power was off: page stays %d", g_page.load());
+        return;
+    }
+    if (g_phoneOnly.load()) {  // phone mount: CarPlay <-> the game's picture, as Ctrl+Shift+F11
+        Logf("TAKEOVER Infotainment on a phone mount: as Ctrl+Shift+F11");
+        GpsCycleDisplays();
         return;
     }
     const int next = (g_page.load() + 1) % kPageCount;
@@ -1747,6 +1771,7 @@ void OnFrame(IDXGISwapChain* sc) {
         PageProbe();
         PageDetect();
         g_carplayDrawn = false;
+        g_displayDrawn = false;
         g_dashBound = false;
         ++g_frameNo;
         g_overlayOrd = 0;
@@ -1995,7 +2020,10 @@ void TakeoverSetVehicle(const std::string& vehicleId) {
         std::lock_guard<std::mutex> lock(g_vehicleMx);
         g_vehicleKey = id;
     }
-    g_vehicleHash.store(std::hash<std::string>{}(id));
+    if (g_vehicleHash.exchange(std::hash<std::string>{}(id)) != std::hash<std::string>{}(id)) {
+        g_vehicleDisplays = 0;
+        g_phoneOnly = false;
+    }
     bool camera = false;
     const std::string& list = GetSettings().reverseCameraVehicles;
     for (size_t a = 0; a <= list.size() && !camera;) {

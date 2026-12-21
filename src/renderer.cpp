@@ -729,8 +729,9 @@ void Renderer::DrawTrip() {
     const bool route = trip.navSeconds > 0 && trip.navMeters > 0;
     Text(L"TRIP", 40, 24, 300, 30, 21, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(0.55f, 0.78f, 1.0f, 0.95f));
 
-    // Speed limit sign (km/h, like the road signs), mph underneath.
-    const D2D1_POINT_2F c = D2D1::Point2F(140, 250);
+    // Speed limit sign (km/h, like the road signs), mph underneath. Portrait (phones): the sign centred at the top, the
+    // text column below it at full width.
+    const D2D1_POINT_2F c = tall_ ? D2D1::Point2F(canvasW_ / 2, 200) : D2D1::Point2F(140, 250);
     const bool limit = trip.speedLimit >= 0.5f;
     brush_->SetColor(limit ? Rgb(1, 1, 1) : Rgb(1, 1, 1, 0.12f));
     rt_->FillEllipse(D2D1::Ellipse(c, 92, 92), brush_.Get());
@@ -748,11 +749,12 @@ void Renderer::DrawTrip() {
     }
 
     // Arrival, what is left, next stop.
-    const float x0 = 290, w = std::max(200.0f, canvasW_ - x0 - 40);
-    Text(L"Arrival", x0, 70, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.65f));
+    const float x0 = tall_ ? 40.0f : 290.0f, w = std::max(200.0f, canvasW_ - x0 - 40);
+    const float ty = tall_ ? 300.0f : 0.0f;  // the column's offset (portrait: below the sign)
+    Text(L"Arrival", x0, ty + 70, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.65f));
     std::wstring eta, plus;
     EtaArrivalText(eta, plus);
-    Text(eta + (plus.empty() ? L"" : L"  " + plus), x0, 98, w, 100, 84, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
+    Text(eta + (plus.empty() ? L"" : L"  " + plus), x0, ty + 98, w, 100, 84, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
     if (route) {
         const int mins = static_cast<int>(trip.navSeconds / 60.0f);
         const float km = trip.navMeters / 1000.0f, mi = trip.navMeters / 1609.344f;
@@ -761,14 +763,14 @@ void Renderer::DrawTrip() {
     } else {
         swprintf(buf, 64, L"No route");
     }
-    Text(buf, x0, 206, w, 44, 32, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.88f));
+    Text(buf, x0, ty + 206, w, 44, 32, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.88f));
     // The job's destination and how far along the job the truck is.
     if (!job.destination.empty()) {
-        Text(L"Destination", x0, 270, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.65f));
-        Text(job.destination, x0, 300, w, 50, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
+        Text(L"Destination", x0, ty + 270, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.65f));
+        Text(job.destination, x0, ty + 300, w, 50, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
     }
     if (job.progress >= 0) {
-        const float py = 384, pw = w;
+        const float py = ty + 384, pw = w;
         Fill(D2D1::RoundedRect(D2D1::RectF(x0, py, x0 + pw, py + 10), 5, 5), Rgb(1, 1, 1, 0.18f));
         Fill(D2D1::RoundedRect(D2D1::RectF(x0, py, x0 + std::max(pw * job.progress, 10.0f), py + 10), 5, 5),
              Rgb(0.45f, 0.75f, 1.0f));
@@ -894,7 +896,7 @@ void Renderer::Frame(double t) {
     // comes out undistorted): wider than tall = the wide design with a wider text column, taller = the portrait one
     // (at least 800 high, centred).
     const float aspect = fit.valid ? 0.0f : ScreenAspect();
-    tall_ = aspect > 0.0f && aspect < 1.0f;
+    tall_ = fit.valid ? fit.tall : aspect > 0.0f && aspect < 1.0f;  // portrait displays (phones) too, without the mod
     float tallShift = 0.0f;
     if (aspect > 0.0f) {
         if (!tall_) {
