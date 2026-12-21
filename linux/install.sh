@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # EtsNowPlaying for Linux (ETS2 / ATS under Proton) - installer, per user, no root needed.
-#   ./linux/install.sh                      build (if possible), install the DLL into ETS2 and ATS and the bridge service
+#   ./linux/install.sh                      build (if possible), install the DLL into ETS2 and ATS, the Road Trip
+#                                           screens mod into ATS, and the bridge service
 #   ./linux/install.sh --game-dir "<game>"  a game folder that isn't in a standard Steam library (repeatable)
+#   ./linux/install.sh --with-coach         also install into a game that has CoachNowPlaying.dll (normally skipped)
+#   ./linux/install.sh --no-bridge          leave the bridge service as it is
 #   ./linux/install.sh --uninstall          stop/remove the bridge service (the DLL stays; delete it by hand)
 # BRIDGE_DIR=<dir> uses that copy of the bridge (a folder with coach-mpris-bridge.py and install.sh).
 set -euo pipefail
@@ -10,11 +13,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 GAME_DIRS=()
 uninstall=0
+with_coach=0
+bridge=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --game-dir) GAME_DIRS+=("$2"); shift 2 ;;
     --uninstall) uninstall=1; shift ;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    --with-coach) with_coach=1; shift ;;
+    --no-bridge) bridge=0; shift ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -74,13 +81,19 @@ else
   exit 1
 fi
 
-# CoachNowPlaying (the coach plugin) also draws onto the cab screen; upstream says not to load both.
-# $1 = the game's plugins folder. Called before EtsNowPlaying.dll is copied there.
+# CoachNowPlaying (the coach plugin, same code base) draws onto the same screens; the two must not be loaded together.
+# A game that has it is skipped unless --with-coach; the installer never moves or deletes another plugin.
+# $1 = the game's plugins folder. Returns 1 = skip this game.
 handle_coach_conflict() {
   local p="$1"
   [[ -f "$p/CoachNowPlaying.dll" ]] || return 0
-  # Only a warning for now: the installer never moves or deletes another plugin.
-  echo "    warning: $p/CoachNowPlaying.dll is installed too - the two plugins should not be loaded together" >&2
+  if [[ $with_coach == 1 ]]; then
+    echo "    warning: $p/CoachNowPlaying.dll is installed too - remove one of the two plugins" >&2
+    return 0
+  fi
+  echo "==> skipped $(basename "$(dirname "$(dirname "$(dirname "$p")")")"): CoachNowPlaying.dll is installed there" >&2
+  echo "    (EtsNowPlaying 2 is built on it; for trucks remove CoachNowPlaying.dll and re-run, or pass --with-coach)" >&2
+  return 1
 }
 
 # 2. Copy it into every game found (keeps a backup of an existing Windows build).
@@ -99,16 +112,23 @@ for GAME_DIR in "${GAME_DIRS[@]}"; do
   [[ -d "$GAME_DIR/bin" ]] || { echo "not a game folder: $GAME_DIR" >&2; exit 1; }
   P="$GAME_DIR/bin/win_x64/plugins"
   mkdir -p "$P"
-  handle_coach_conflict "$P"
+  handle_coach_conflict "$P" || continue
   if [[ -f "$P/EtsNowPlaying.dll" ]] && ! cmp -s "$DLL" "$P/EtsNowPlaying.dll"; then
     cp -p "$P/EtsNowPlaying.dll" "$P/EtsNowPlaying.dll.bak-$(date +%Y%m%d-%H%M%S)"
   fi
   # Atomic swap: a running game keeps its loaded copy (overwriting a loaded DLL in place can crash it).
   cp "$DLL" "$P/.EtsNowPlaying.dll.new" && mv -f "$P/.EtsNowPlaying.dll.new" "$P/EtsNowPlaying.dll"
   echo "==> plugin: $P/EtsNowPlaying.dll"
+  # ATS has no CarPlay mod: make the Road Trip cars' screens from this game's own files (needs the Road Trip DLCs).
+  if [[ -f "$GAME_DIR/dlc_rt_ford.scs" || -f "$GAME_DIR/dlc_rt_dodge.scs" ]]; then
+    echo "==> Road Trip screens mod (tools/gen_roadtrip_mod.py)"
+    python3 -I "$REPO/tools/gen_roadtrip_mod.py" --game-dir "$GAME_DIR" | sed 's/^/    /' \
+      || echo "    (Road Trip screens mod not made - the plugin still works without it)" >&2
+  fi
 done
 
 # 3. The bridge as a systemd user service (starts at login), installed by its own script.
+[[ $bridge == 1 ]] || { echo "Done (bridge left as it is)."; exit 0; }
 B="$(find_bridge)" || B="$(fetch_bridge)" || { echo "No bridge: the player page stays empty until it runs" >&2; exit 1; }
 bash "$B/install.sh"
 echo "Done. Start the game and sit in the cabin; the GPS screen shows what your system plays."

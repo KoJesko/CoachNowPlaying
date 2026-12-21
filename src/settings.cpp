@@ -35,6 +35,10 @@ void LoadSettings(const std::wstring& dir) {
             const char text[] =
                 "; EtsNowPlaying settings\r\n"
                 "\r\n"
+                "[settings]\r\n"
+                "; format of this file, do not change\r\n"
+                "version=2\r\n"
+                "\r\n"
                 "[screen]\r\n"
                 "; With a CarPlay mod (\"[Trucks] Car Play\" / \"[Coaches] Car Play\" in ETS2, EtsNowPlaying's Road Trip screens\r\n"
                 "; in ATS) the music page and the now-playing bar are drawn into the mod's screen; nothing to set here.\r\n"
@@ -70,6 +74,16 @@ void LoadSettings(const std::wstring& dir) {
         }
     }
     // Upgrades from older builds (EtsNowPlaying 1.x keeps its INI; keys it did not have are added).
+    if (GetPrivateProfileIntW(L"settings", L"version", 1, ini.c_str()) < 2) {
+        // 1.x drew into the redirected GPS texture, which the game samples upside down, so it shipped flip_vertical=1.
+        // 2.x draws through the CarPlay mods' UI or the cab screen render target, both upright: the old default would
+        // now turn the picture over. Reset once; a later change by the player stays.
+        if (GetPrivateProfileIntW(L"screen", L"flip_vertical", 0, ini.c_str()) == 1) {
+            WritePrivateProfileStringW(L"screen", L"flip_vertical", L"0", ini.c_str());
+            Logf("SETTINGS upgraded from 1.x: flip_vertical 1 -> 0 (the picture is no longer drawn upside down)");
+        }
+        WritePrivateProfileStringW(L"settings", L"version", L"2", ini.c_str());
+    }
     EnsureKey(ini, L"screen", L"gps_takeover", L"auto");
     EnsureKey(ini, L"screen", L"flip_vertical", L"0");
     EnsureKey(ini, L"screen", L"auto_fit", L"1");
