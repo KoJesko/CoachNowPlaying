@@ -161,10 +161,38 @@ cmake --build build-linux
 
 The Windows (MSVC) build is unchanged. `build.bat` still produces the original SMTC version.
 
-## Trucks
+## Trucks, ATS and the Road Trip cars
 
-The same now-playing source (system audio + Local Radio) on a truck's GPS screen, in ETS2 and ATS:
-the [Linux build of EtsNowPlaying](https://github.com/KoJesko/EtsNowPlaying/tree/linux). Don't load both plugins at once.
+[EtsNowPlaying 2](https://github.com/KoJesko/EtsNowPlaying) is built on this plugin (Linux build included, same bridge):
+ETS2 trucks with [[Trucks] Car Play](https://steamcommunity.com/sharedfiles/filedetails/?id=3839757500), ATS trucks on
+the game's own cab screen, and the ATS Road Trip cars with its generated Road Trip screens mod. It is also kept in this
+repository as the branch [`etsnowplaying`](https://github.com/KoJesko/CoachNowPlaying/tree/etsnowplaying) (updated
+hourly from EtsNowPlaying). Its installer skips a game that has CoachNowPlaying.dll: load only one of the two per game.
+
+```mermaid
+flowchart TD
+    start(["Which game?"]) --> ets2{"ETS2: what do you drive?"}
+    start --> atsp["ATS<br/>Plugin: EtsNowPlaying"]
+
+    ets2 -- "coach" --> extras{"Do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    extras -- "yes" --> cnp["Plugin: CoachNowPlaying"]
+    extras -- "no" --> etsnpc["Plugin: EtsNowPlaying"]
+    cnp --> ctmp{"Coach on TruckersMP?"}
+    etsnpc --> ctmp
+    ctmp -- "yes (no Workshop mods)" --> cnomod["No mod: picture on the<br/>game's own cab screen"]
+    ctmp -- "no" --> coaches["Mod: [Coaches] Car Play"]
+
+    ets2 -- "truck" --> etsnpt["Plugin: EtsNowPlaying"]
+    etsnpt --> ttmp{"Truck on TruckersMP?"}
+    ttmp -- "yes (no Workshop mods)" --> tnomod["No mod: picture on the<br/>game's own cab screen"]
+    ttmp -- "no" --> trucks["Mod: [Trucks] Car Play"]
+
+    atsp --> atstmp{"ATS on TruckersMP?"}
+    atstmp -- "yes (no mods)" --> atsnomod["No mod: picture on the<br/>game's own cab screen"]
+    atstmp -- "no" --> ats{"What do you drive?"}
+    ats -- "Road Trip car<br/>(F-150, Bronco, Challenger, RAM 1500)" --> rt["Mod: EtsNowPlaying Road Trip screens<br/>(tools/gen_roadtrip_mod.py)"]
+    ats -- "truck or other car" --> atsnomod2["No mod: picture on the<br/>game's own cab screen"]
+```
 
 ## Credits
 
