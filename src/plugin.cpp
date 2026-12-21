@@ -4,6 +4,7 @@
 #include "d3d11_hooks.h"
 #include "eta_screen.h"
 #include "extra_sources.h"
+#include "input_watch.h"
 #include "job.h"
 #include "log.h"
 #include "media.h"
@@ -179,6 +180,8 @@ extern "C" SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version,
         if (takeover) ep::kScreenHeight = 1024;
         const bool touch = takeover && features.touch && settings.touch;
         bool gfx = ep::D3D11HooksInstall(features.screen, features.upload, touch);
+        // The player's Infotainment binding (controls.sii), read from the devices: phone mounts switch with it.
+        if (takeover && gfx) ep::InputWatchStart();
         ep::MediaStart();  // Windows media controls (Spotify, ...) or, on Linux, the MPRIS bridge
         ep::CoverLookupStart();
         ep::ExtraSourcesStart();
@@ -218,6 +221,7 @@ extern "C" SCSAPI_VOID scs_telemetry_shutdown(void) {
     ep::RendererStop();
     ep::MediaStop();
     ep::ExtraSourcesStop();
+    ep::InputWatchStop();
     ep::StationLogoStop();
     ep::CoverLookupStop();
     ep::RadioTrackerShutdown();

@@ -1,4 +1,5 @@
 #include "d3d11_hooks.h"
+#include "input_watch.h"
 
 #include "eta_screen.h"
 #include "log.h"
@@ -2424,6 +2425,17 @@ void OnFrame(IDXGISwapChain* sc) {
             GpsCycleDisplays();
         }
         f11 = now;
+        if (InputInfotainmentPressed()) {  // the player's own Infotainment binding, read from the device (input_watch.cpp)
+            if (g_phoneOnly.load(std::memory_order_relaxed)) {
+                // The phone's screen does not react to the button, so PageDetect cannot see it: as Ctrl+Shift+F11.
+                // g_f11Tick: should the game blank the screen for it after all, that is not a second press.
+                Logf("TAKEOVER Infotainment button on a phone mount: as Ctrl+Shift+F11");
+                g_f11Tick = GetTickCount64();
+                GpsCycleDisplays();
+            } else {
+                Logf("TAKEOVER Infotainment button pressed (the page follows the screen: page detection)");
+            }
+        }
         PageProbe();
         PageDetect();
         g_carplayDrawn = false;

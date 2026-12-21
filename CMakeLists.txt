@@ -43,6 +43,7 @@ add_library(EtsNowPlaying SHARED
     src/eta_screen.cpp
     src/job.cpp
     src/boot_anim.cpp
+    src/input_watch.cpp
     src/exports.def)
 set_target_properties(EtsNowPlaying PROPERTIES PREFIX "")
 target_include_directories(EtsNowPlaying PRIVATE src third_party/scssdk/include)
@@ -51,11 +52,11 @@ target_compile_definitions(EtsNowPlaying PRIVATE
 if(MSVC)
     target_compile_options(EtsNowPlaying PRIVATE /utf-8 /EHsc /permissive- /W3)
     target_link_libraries(EtsNowPlaying PRIVATE
-        minhook d3d11 dxgi d2d1 dwrite windowscodecs winhttp ws2_32 windowsapp shell32 ole32 gdi32 winmm)
+        minhook d3d11 dxgi d2d1 dwrite windowscodecs winhttp ws2_32 windowsapp shell32 ole32 gdi32 winmm dxguid)
 else()
     target_compile_options(EtsNowPlaying PRIVATE -finput-charset=UTF-8 -fexceptions -fms-extensions -Wall -Wno-unused-function)
     # Fully static runtime: the game folder has no libc++/libunwind/winpthread DLLs.
     target_link_options(EtsNowPlaying PRIVATE -static -static-libgcc -static-libstdc++ -s)
     target_link_libraries(EtsNowPlaying PRIVATE
-        minhook d3d11 dxgi d2d1 dwrite windowscodecs winhttp ws2_32 shell32 ole32 oleaut32 uuid gdi32 winmm)
+        minhook d3d11 dxgi d2d1 dwrite windowscodecs winhttp ws2_32 shell32 ole32 oleaut32 uuid gdi32 winmm dxguid)
 endif()

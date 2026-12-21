@@ -95,6 +95,14 @@ with one screen (phone mounts) it switches between the picture and the game's na
 Infotainment button there. Portrait screens (phones) get the portrait layout, like the RAM 1500's. The choice is kept per
 vehicle, and a display showing the game's navigation gets the now-playing strip along its bottom.
 
+**Infotainment on phone mounts (Mustang, Charger):** their screen doesn't react to the button, so the plugin reads the
+button itself: your own binding from the active profile's `controls.sii` (`mix infotainment`, with the modifiers and
+devices it uses: wheel/controller buttons, hats, axes, keyboard keys, mouse buttons), checked against what the game
+reads from DirectInput. It follows profile changes and edits in the Controls menu. diag.log (`INPUT` lines) shows the
+binding as read, which device each `joyN` is, every controller button change as SCS numbers it (`b1` = DirectInput
+"Button 0") and each press. Bindings that only exist in the game's controller templates (`semantical.…`) can't be read:
+bind Infotainment in Options → Controls, or use Ctrl+Shift+F11. `[screen] infotainment_button=0` switches this off.
+
 Pages, like the CarPlay mods': the game's **Infotainment** button blanks the screen, and every time it comes back the
 next page shows: **Map** (the game's map with the now-playing bar), **Music**, **Trip**.
 
