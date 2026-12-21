@@ -447,7 +447,7 @@ std::vector<uint8_t> PaxDrawText(UINT w, UINT h, const PaxView& v, uint32_t game
         DeleteObject(b);
     };
     auto text = [&](const std::wstring& s, int px, bool bold, COLORREF c, int x, int y, int x2, int y2, UINT fmt) {
-        HFONT f = CreateFontW(-px, 0, 0, 0, bold ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+        HFONT f = UiCreateFont(-px, 0, 0, 0, bold ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, bold ? L"Segoe UI Semibold" : L"Segoe UI");
         HGDIOBJ of = SelectObject(dc, f);
         // longer translations: smaller font until the line fits (down to 60 %)
@@ -457,7 +457,7 @@ std::vector<uint8_t> PaxDrawText(UINT w, UINT h, const PaxView& v, uint32_t game
             if (m.right <= x2 - x) break;
             SelectObject(dc, of);
             DeleteObject(f);
-            f = CreateFontW(-(p * 92 / 100), 0, 0, 0, bold ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+            f = UiCreateFont(-(p * 92 / 100), 0, 0, 0, bold ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, bold ? L"Segoe UI Semibold" : L"Segoe UI");
             of = SelectObject(dc, f);
         }

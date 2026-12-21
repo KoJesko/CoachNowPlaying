@@ -32,6 +32,44 @@
 #include <vector>
 
 namespace ep {
+
+// GDI falls back to a serif face for a font that is not installed: such faces are replaced by Arial, which every
+// Windows and Proton prefix has.
+static bool FontInstalled(const wchar_t* face) {
+    static std::mutex mx;
+    static std::vector<std::pair<std::wstring, bool>> known;
+    std::lock_guard<std::mutex> lock(mx);
+    for (const auto& k : known)
+        if (k.first == face) return k.second;
+    LOGFONTW lf{};
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy(lf.lfFaceName, face, LF_FACESIZE - 1);
+    HDC dc = CreateCompatibleDC(nullptr);
+    bool found = false;
+    if (dc) {
+        EnumFontFamiliesExW(dc, &lf, [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM p) -> int {
+            *reinterpret_cast<bool*>(p) = true;
+            return 0;
+        }, reinterpret_cast<LPARAM>(&found), 0);
+        DeleteDC(dc);
+    }
+    known.emplace_back(face, found);
+    if (!found) Logf("TEXT font '%ls' is not installed: Arial instead", face);
+    return found;
+}
+
+HFONT UiCreateFont(int h, int w, int esc, int orient, int weight, DWORD italic, DWORD underline, DWORD strike, DWORD charset,
+                   DWORD outPrec, DWORD clipPrec, DWORD quality, DWORD pitch, const wchar_t* face) {
+    // "Segoe UI Semibold" is a face of its own; without it the semibold weight of the fallback is used. Under Wine the
+    // Segoe faces are mapped to Times New Roman (so they look installed): Arial there.
+    static std::once_flag wineLogged;
+    const bool segoe = face && wcsncmp(face, L"Segoe UI", 8) == 0;
+    if (segoe && RunningUnderWine())
+        std::call_once(wineLogged, [] { Logf("TEXT running under Wine: Arial instead of Segoe UI"); });
+    const wchar_t* use = segoe && RunningUnderWine() ? L"Arial" : face && FontInstalled(face) ? face : L"Arial";
+    return CreateFontW(h, w, esc, orient, weight, italic, underline, strike, charset, outPrec, clipPrec, quality, pitch, use);
+}
+
 namespace {
 
 std::atomic<uint32_t> g_gameMinutes{0};
@@ -204,7 +242,7 @@ void LimitText(std::wstring& main) {
 }
 
 HFONT MakeFont(const Field& f, int px) {
-    return CreateFontW(-px, 0, 0, 0, f.weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+    return UiCreateFont(-px, 0, 0, 0, f.weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                        ANTIALIASED_QUALITY, DEFAULT_PITCH, f.face);
 }
 
@@ -433,9 +471,9 @@ std::vector<uint8_t> DrawNowBar(const Field& f, const NowInfo& n) {
         textX = pic + 22;
     }
     SetBkMode(dc, TRANSPARENT);
-    HFONT big = CreateFontW(-40, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    HFONT big = UiCreateFont(-40, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI Semibold");
-    HFONT smallFont = CreateFontW(-28, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    HFONT smallFont = UiCreateFont(-28, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     RECT r1{textX, 4, static_cast<LONG>(f.w) - 12, 52};
     RECT r2{textX, 52, static_cast<LONG>(f.w) - 12, 92};
@@ -501,9 +539,9 @@ std::vector<uint8_t> DrawNextStop(const Field& f, const std::wstring& name, cons
         for (;; px -= 2) {   // shrink until the line fits
             if (fnt) DeleteObject(fnt);
             if (sf) DeleteObject(sf);
-            fnt = CreateFontW(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            fnt = UiCreateFont(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                               ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
-            sf = CreateFontW(-(px * 45 / 100), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+            sf = UiCreateFont(-(px * 45 / 100), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
             SelectObject(dc, fnt);
             GetTextExtentPoint32W(dc, s.c_str(), static_cast<int>(s.size()), &ms);
@@ -583,9 +621,9 @@ std::vector<uint8_t> DrawMusicCard(const Field& f, const NowInfo& n) {
     memset(tbits, 0, out.size());
     SetBkMode(tdc, TRANSPARENT);
     SetTextColor(tdc, RGB(255, 255, 255));
-    HFONT big = CreateFontW(-34, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    HFONT big = UiCreateFont(-34, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI Semibold");
-    HFONT smallF = CreateFontW(-26, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    HFONT smallF = UiCreateFont(-26, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     const int ty = pad + pic + 22;
     RECT r1{pad, ty, static_cast<LONG>(f.w) - pad, ty + 44};

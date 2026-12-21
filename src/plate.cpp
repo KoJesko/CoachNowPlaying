@@ -31,7 +31,7 @@ const CountryInfo* FindCountry(const std::string& id) {
 }
 
 HFONT Font(int px, int weight, const wchar_t* face) {
-    return CreateFontW(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+    return UiCreateFont(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
                        ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
 }
 
