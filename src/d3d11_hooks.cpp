@@ -67,7 +67,6 @@ std::unordered_map<ID3D11Resource*, ULONGLONG> g_rtLastSeen;  // render textures
 std::vector<ID3D11Resource*> g_cameraRts;                      // learned camera render textures (keys only)
 constexpr ULONGLONG kCameraLearnMs = 3000;      // a new render texture this soon after reverse goes in is the camera's
 constexpr ULONGLONG kCameraGoneMs = 150;        // not drawn for this long after reverse = the camera is off
-constexpr ULONGLONG kCameraMaxMs = 300000;      // drawn this long after reverse: not the camera after all (forgotten)
 
 // Every render target the game binds (immediate context, camera vehicles only): learns the camera's.
 void NoteRenderTarget(ID3D11Resource* r) {
@@ -105,20 +104,8 @@ bool PassThroughForCamera() {
     if (out == 0) return false;
     const ULONGLONG now = GetTickCount64();
     const ULONGLONG seen = g_cameraRtSeen.load(std::memory_order_relaxed);
-    if (seen == 0 || now - seen >= kCameraGoneMs) return false;  // the camera is off (or none was learned): back at once
-    if (now - out > kCameraMaxMs) {
-        // Still drawn minutes after reverse: an ordinary render texture was taken for the camera. Forget it, so the
-        // picture comes back and later reverses fall back to "back with the gear" until a camera is learned again.
-        std::lock_guard<std::mutex> lock(g_rtMx);
-        if (!g_cameraRts.empty()) {
-            g_cameraRts.clear();
-            g_cameraRtSeen = 0;
-            Logf("TAKEOVER reverse: the learned camera texture is still drawn %llu s after reverse: forgotten",
-                 static_cast<unsigned long long>(kCameraMaxMs / 1000));
-        }
-        return false;
-    }
-    return true;
+    // No time limit: the game's screen stays as long as the game draws its camera (a vehicle change resets the learning).
+    return seen != 0 && now - seen < kCameraGoneMs;  // the camera is off (or none was learned): back at once
 }
 ID3D11Texture2D* g_placeholder = nullptr;  // the game's texture (we keep one reference to compare pointers safely)
 ID3D11Texture2D* g_ourTex = nullptr;       // our private BGRA texture
