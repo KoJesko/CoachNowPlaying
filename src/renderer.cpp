@@ -182,6 +182,7 @@ private:
 public:
     int page_ = kPageMusic;
     int bar_[4] = {0, 0, 0, 0};  // the map page's bar in texture pixels (x0 y0 x1 y1), empty = none
+    int fs_[2] = {0, 0};         // full-screen takeover: the page's size in the top-left of the texture, 0 = normal
 
 private:
 
@@ -212,6 +213,8 @@ private:
     float canvasW_ = static_cast<float>(kCanvasWidth);               // size of the layout canvas, follows the display shape
     float canvasH_ = static_cast<float>(kCanvasHeight);
     bool fitActive_ = false;
+    float areaW_ = static_cast<float>(kScreenWidth);  // the part of the texture the page fills (the background covers it)
+    float areaH_ = static_cast<float>(kScreenHeight);
     bool tall_ = false;  // the music page is taller than wide (RAM 1500): portrait canvas, cover above the text
 
     // Where the music/radio page puts its parts. Wide: cover left, text column right (the original 800x480 design).
@@ -322,24 +325,24 @@ void Renderer::BackgroundFill(D2D1_COLOR_F accent) {
     ComPtr<ID2D1LinearGradientBrush> grad;
     if (SUCCEEDED(rt_->CreateGradientStopCollection(stops, 2, coll.GetAddressOf())) &&
         SUCCEEDED(rt_->CreateLinearGradientBrush(
-            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(kScreenWidth * 0.8f, kScreenHeight)),
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(areaW_ * 0.8f, areaH_)),
             coll.Get(), grad.GetAddressOf()))) {
-        rt_->FillRectangle(D2D1::RectF(0, 0, kScreenWidth, kScreenHeight), grad.Get());
+        rt_->FillRectangle(D2D1::RectF(0, 0, areaW_, areaH_), grad.Get());
     }
     if (!bg_) return;
 
     // The cover, blurred and saturated, covers the whole screen.
     const float fade = CoverFade();
-    rt_->DrawBitmap(bg_.Get(), D2D1::RectF(0, 0, kScreenWidth, kScreenHeight), fade, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    rt_->DrawBitmap(bg_.Get(), D2D1::RectF(0, 0, areaW_, areaH_), fade, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     // Darken a little so the white text stays readable on bright covers.
     D2D1_GRADIENT_STOP shade[2] = {{0.0f, Rgb(0, 0, 0, 0.28f * fade)}, {1.0f, Rgb(0, 0, 0, 0.60f * fade)}};
     ComPtr<ID2D1GradientStopCollection> sc;
     ComPtr<ID2D1LinearGradientBrush> sb;
     if (SUCCEEDED(rt_->CreateGradientStopCollection(shade, 2, sc.GetAddressOf())) &&
         SUCCEEDED(rt_->CreateLinearGradientBrush(
-            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(kScreenWidth * 0.7f, kScreenHeight)),
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(areaW_ * 0.7f, areaH_)),
             sc.Get(), sb.GetAddressOf()))) {
-        rt_->FillRectangle(D2D1::RectF(0, 0, kScreenWidth, kScreenHeight), sb.Get());
+        rt_->FillRectangle(D2D1::RectF(0, 0, areaW_, areaH_), sb.Get());
     }
 }
 
@@ -858,7 +861,9 @@ void Renderer::CopyOut() {
     lock->GetDataPointer(&size, &src);
     if (!src) return;
     const size_t row = static_cast<size_t>(kScreenWidth) * 4;
-    const bool flip = (GetSettings().flipVertical != TakeoverFlip()) && !fitActive_;  // a valid fit already knows the orientation
+    // A valid fit already knows the orientation; a full-screen page is copied straight into the game's render texture,
+    // which is upright.
+    const bool flip = (GetSettings().flipVertical != TakeoverFlip()) && !fitActive_ && !fs_[0];
     for (uint32_t y = 0; y < kScreenHeight; ++y) {
         uint32_t from = flip ? kScreenHeight - 1 - y : y;
         memcpy(&pixels_[y * row], src + static_cast<size_t>(from) * stride, row);
@@ -879,7 +884,19 @@ void Renderer::Frame(double t) {
                      (radio.connecting || now - lastRadioTime_ < std::chrono::milliseconds(GetSettings().radioHoldMs));
 
     rt_->BeginDraw();
-    const ScreenFit fit = FitGet();
+    page_ = TakeoverActive() ? TakeoverPage() : kPageMusic;
+    // Full-screen takeover (Road Trip cars without a mod, music and trip pages): the page is drawn at the screen's real
+    // shape into the top-left of the texture, the size of the display's render texture, and copied over that whole
+    // texture on the GPU, the vehicle's own interface included. The fit (which places the page inside the game's quad)
+    // does not apply then.
+    float fsAspect = 0.0f;
+    int fsW = 0, fsH = 0;
+    const bool full = page_ != kPageMap && TakeoverFullscreen(fsAspect, fsW, fsH);
+    fs_[0] = full ? fsW : 0;
+    fs_[1] = full ? fsH : 0;
+    areaW_ = full ? static_cast<float>(fsW) : static_cast<float>(kScreenWidth);
+    areaH_ = full ? static_cast<float>(fsH) : static_cast<float>(kScreenHeight);
+    const ScreenFit fit = full ? ScreenFit{} : FitGet();
     fitActive_ = fit.valid;
     canvasW_ = fit.valid ? static_cast<float>(fit.canvasW) : static_cast<float>(kCanvasWidth);
     canvasH_ = fit.valid ? static_cast<float>(fit.canvasH) : static_cast<float>(kCanvasHeight);
@@ -895,7 +912,7 @@ void Renderer::Frame(double t) {
     // placeholder tells the shape, so the canvas gets that shape (the texture is scaled to it unevenly and the picture
     // comes out undistorted): wider than tall = the wide design with a wider text column, taller = the portrait one
     // (at least 800 high, centred).
-    const float aspect = fit.valid ? 0.0f : ScreenAspect();
+    const float aspect = full ? fsAspect : fit.valid ? 0.0f : ScreenAspect();
     tall_ = fit.valid ? fit.tall : aspect > 0.0f && aspect < 1.0f;  // portrait displays (phones) too, without the mod
     float tallShift = 0.0f;
     if (aspect > 0.0f) {
@@ -910,14 +927,12 @@ void Renderer::Frame(double t) {
             canvasH_ = kTallCanvasWidth / aspect;
             tallShift = (canvasH_ - kTallCanvasHeight) / 2;
         }
-        uiTransform_ = D2D1::Matrix3x2F::Scale(static_cast<float>(kScreenWidth) / canvasW_,
-                                               static_cast<float>(kScreenHeight) / canvasH_);
+        uiTransform_ = D2D1::Matrix3x2F::Scale(areaW_ / canvasW_, areaH_ / canvasH_);  // the whole texture, or the full-screen corner
     }
     // The 800x480 design area sits in the middle of a taller canvas; a wider canvas simply gets wider text.
     drawTransform_ = D2D1::Matrix3x2F::Translation(0, fit.valid ? static_cast<float>(fit.designOffsetY) : tallShift) * uiTransform_;
     rt_->SetTransform(drawTransform_);
     bool buttons = false;
-    page_ = TakeoverActive() ? TakeoverPage() : kPageMusic;
     bar_[0] = bar_[1] = bar_[2] = bar_[3] = 0;
 #ifndef _MSC_VER
     const MediaSnapshot pageMedia = page_ == kPageMap ? MediaGetSnapshot() : MediaSnapshot{};
@@ -945,8 +960,9 @@ void Renderer::Frame(double t) {
     }
 #endif
     else DrawIdle(t);  // radio only, no Spotify/media players
-    TouchSetButtonsVisible(buttons);
-    DrawTouchCursor();
+    // Touch maps the mouse through the fit, which a full-screen page does not use: no clicks or cursor there.
+    TouchSetButtonsVisible(buttons && !full);
+    if (!full) DrawTouchCursor();
     HRESULT hr = rt_->EndDraw();
     if (FAILED(hr)) {
         // D2DERR_RECREATE_TARGET (0x8899000C) never goes away by itself: build the target and its resources again.
@@ -973,6 +989,7 @@ std::mutex g_frameMutex;
 std::vector<uint8_t> g_front;
 int g_frontPage = kPageMusic;
 int g_frontBar[4] = {0, 0, 0, 0};
+int g_frontFs[2] = {0, 0};
 uint64_t g_version = 0;
 std::thread g_thread;
 std::atomic<bool> g_stop{false};
@@ -996,11 +1013,13 @@ void Run() {
                     // caused small stutters.
                     const auto& px = renderer.Pixels();
                     std::lock_guard<std::mutex> lock(g_frameMutex);
-                    const bool meta = g_frontPage != renderer.page_ || memcmp(g_frontBar, renderer.bar_, sizeof g_frontBar) != 0;
+                    const bool meta = g_frontPage != renderer.page_ || memcmp(g_frontBar, renderer.bar_, sizeof g_frontBar) != 0 ||
+                                      memcmp(g_frontFs, renderer.fs_, sizeof g_frontFs) != 0;
                     if (meta || g_front.size() != px.size() || memcmp(g_front.data(), px.data(), px.size()) != 0) {
                         g_front = px;
                         g_frontPage = renderer.page_;
                         memcpy(g_frontBar, renderer.bar_, sizeof g_frontBar);
+                        memcpy(g_frontFs, renderer.fs_, sizeof g_frontFs);
                         ++g_version;
                     }
                 }
@@ -1041,6 +1060,8 @@ bool RendererLockFrame(uint64_t afterVersion, FrameView* view) {
     view->barY0 = g_frontBar[1];
     view->barX1 = g_frontBar[2];
     view->barY1 = g_frontBar[3];
+    view->fsW = g_frontFs[0];
+    view->fsH = g_frontFs[1];
     return true;
 }
 

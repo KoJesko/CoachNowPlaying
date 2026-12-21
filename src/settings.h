@@ -40,6 +40,10 @@ struct Settings {
     // park/backup camera. Without a CarPlay mod, only these get the game's screen back while reversing; other vehicles
     // keep the picture. Default: the ATS Road Trip cars with a camera.
     std::string reverseCameraVehicles = "ford.f150_23,ford.bronco_24,dodge.challengr_23,ram.1500_25";
+    // [screen] takeover_fullscreen: vehicles (part of the vehicle id) whose screen has a render texture of its own, with
+    // the size of the screen's UI ("id:WxH", comma separated). Without a mod the music and trip pages then cover the whole
+    // screen, the vehicle's own interface included (it is drawn there, then overwritten). Default: the Road Trip cars.
+    std::string takeoverFullscreen = "ford.f150_23:1280x800,ford.bronco_24:1280x800,dodge.challengr_23:1280x800,ram.1500_25:560x900";
     std::wstring ini;               // full path of EtsNowPlaying.ini
 };
 

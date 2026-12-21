@@ -103,6 +103,12 @@ next page shows: **Map** (the game's map with the now-playing bar), **Music**, *
 Road Trip screens mod the plugin does nothing: the mod puts the game's camera page above the music, so the game
 shows its camera for as long as it wants. Other vehicles keep the picture. With a CarPlay mod the game does this itself.
 
+**Full screen:** without a mod the Road Trip cars draw their own interface (Ford SYNC menus, top bar, tabs) over the
+cab screen picture. On the vehicles in `[screen] takeover_fullscreen` (by default the same four, with the size of their
+screen's UI) the music and trip pages are copied over the whole screen after the game drew it, so that interface is
+hidden; the map page keeps it, and reverse still shows the camera. `diag.log` says what happened in its
+`TAKEOVER fullscreen:` lines.
+
 ## Where the code lives
 
 Develop on this repository's `linux` branch. CoachNowPlaying keeps a copy as its branch

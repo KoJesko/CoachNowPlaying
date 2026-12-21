@@ -910,6 +910,142 @@ bool OverlayHidden(ID3D11DeviceContext* ctx, UINT count, UINT start, INT base) {
     return inside;
 }
 
+// ---- full-screen takeover ([screen] takeover_fullscreen) ------------------------------------------------------------
+// The Road Trip cars draw the cab screen texture through a quad into a small render texture of their own (F-150:
+// 1024x512) and then draw their own interface on top (Ford SYNC: side menu, top bar, tabs). Skipping those draws one by
+// one (OverlayHidden) does not work there: they are not plain quads inside the display. So on the music and trip pages
+// the renderer draws the page at the screen's real shape into the top-left of our texture, the size of that render
+// texture, and once the game has finished drawing there for the frame (it binds another target) that corner is copied
+// over the whole of it. The map page keeps the game's interface, and so does reverse (PassThroughForCamera).
+std::atomic<float> g_fsAspect{0.0f};       // shape of the current vehicle's screen UI (width / height), 0 = not listed
+std::atomic<uint32_t> g_fsTarget{0};       // size of its CarPlay display's render texture (w << 16 | h), 0 = not seen yet
+std::atomic<bool> g_fsUnsupported{false};  // that texture cannot take a copy of ours (format): the normal pages
+// Render thread only:
+ID3D11Texture2D* g_fsDest = nullptr;  // the display's render texture this frame (one reference, released at Present)
+const void* g_fsDestKey = nullptr;    // ... as its ID3D11Resource pointer (compared with g_curRt)
+bool g_fsPending = false;             // the game may still draw into g_fsDest: copy when it binds another target
+bool g_fsCopied = false;              // copied in this frame (so a later bind of g_fsDest asks for another copy)
+const void* g_fsCheckedKey = nullptr; // the render texture whose format was checked last ...
+bool g_fsCheckedOk = false;           // ... and whether ours can be copied into it
+const void* g_fsUploadedTo = nullptr; // our texture as last uploaded, and the size of the full-screen page in it
+int g_fsUploadedW = 0, g_fsUploadedH = 0;  // (0 = it holds a normal page or the map)
+
+bool RgbaFamily(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R8G8B8A8_TYPELESS || f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+}
+
+// The game draws into the display's render texture now and then moves on: copy the full-screen page over it.
+void FullscreenCopy(ID3D11DeviceContext* ctx) {
+    g_fsPending = false;
+    if (!g_fsDest || PassThroughForCamera() || !g_takeover.load(std::memory_order_relaxed) ||
+        g_page.load(std::memory_order_relaxed) == kPageMap)
+        return;
+    ID3D11Texture2D* ours = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        ours = g_ourTex;
+        if (ours) ours->AddRef();
+    }
+    if (!ours) return;
+    D3D11_TEXTURE2D_DESC td{};
+    g_fsDest->GetDesc(&td);
+    // Only what the renderer drew for exactly this target: a normal page or the map would come out as a cut-off corner.
+    if (ours == g_fsUploadedTo && g_fsUploadedW == static_cast<int>(td.Width) && g_fsUploadedH == static_cast<int>(td.Height)) {
+        D3D11_BOX box{0, 0, 0, td.Width, td.Height, 1};
+        ctx->CopySubresourceRegion(g_fsDest, 0, 0, 0, 0, ours, 0, &box);
+        g_fsCopied = true;
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            Logf("TAKEOVER fullscreen: first copy of the page over the display's target (%ux%u)", td.Width, td.Height);
+        }
+    }
+    ours->Release();
+}
+
+// The CarPlay display was drawn (ScreenDrawHidden, not hidden): note its render texture and, if our texture holds the
+// full-screen page for it, copy that over once the game is done there.
+void FullscreenArm(ID3D11DeviceContext* ctx) {
+    if (g_fsAspect.load(std::memory_order_relaxed) <= 0.0f) return;
+    ID3D11RenderTargetView* rtv = nullptr;
+    ctx->OMGetRenderTargets(1, &rtv, nullptr);
+    if (!rtv) return;
+    ID3D11Resource* r = nullptr;
+    rtv->GetResource(&r);
+    rtv->Release();
+    ID3D11Texture2D* t = nullptr;
+    if (r) r->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&t));
+    const void* key = r;  // the same pointer g_curRt holds for this target
+    if (r) r->Release();
+    if (!t) return;
+    D3D11_TEXTURE2D_DESC td{};
+    t->GetDesc(&td);
+    const uint32_t size = td.Width << 16 | (td.Height & 0xffff);
+    if (g_fsTarget.exchange(size, std::memory_order_relaxed) != size || key != g_fsCheckedKey) {
+        D3D11_TEXTURE2D_DESC od{};
+        {
+            std::lock_guard<std::mutex> lock(g_screenMx);
+            if (g_ourTex) g_ourTex->GetDesc(&od);
+        }
+        if (od.Width == 0) {  // (our texture is being replaced: check on the next draw)
+            g_fsTarget.store(0, std::memory_order_relaxed);
+            t->Release();
+            return;
+        }
+        g_fsCheckedKey = key;
+        const bool fits = td.Width <= od.Width && td.Height <= od.Height;
+        g_fsCheckedOk = RgbaFamily(td.Format) && RgbaFamily(od.Format) && td.SampleDesc.Count == 1 &&
+                        od.SampleDesc.Count == 1 && td.Usage == D3D11_USAGE_DEFAULT && fits;
+        Logf("TAKEOVER fullscreen: display target %ux%u fmt %u samples %u mips %u usage %u bind 0x%x, ours %ux%u fmt %u: %s",
+             td.Width, td.Height, static_cast<unsigned>(td.Format), td.SampleDesc.Count, td.MipLevels,
+             static_cast<unsigned>(td.Usage), td.BindFlags, od.Width, od.Height, static_cast<unsigned>(od.Format),
+             g_fsCheckedOk ? "the music and trip pages cover it" : !fits ? "larger than ours, not covered" : "format not supported, not covered");
+    }
+    g_fsUnsupported.store(!g_fsCheckedOk, std::memory_order_relaxed);
+    if (!g_fsCheckedOk) {
+        t->Release();
+        return;
+    }
+    if (g_fsDest != t) {  // first draw of the frame (or a second display target): copy into the previous one first
+        if (g_fsPending) FullscreenCopy(ctx);
+        if (g_fsDest) g_fsDest->Release();
+        g_fsDest = t;
+        g_fsDestKey = key;
+        g_fsCopied = false;
+    } else {
+        t->Release();
+    }
+    g_fsPending = true;
+}
+
+// After the game binds a new render target: it left the display's target (copy now), or came back to it after the copy
+// (its interface may be drawn again: copy again when it leaves).
+void FullscreenOnBind(ID3D11DeviceContext* ctx) {
+    if (!g_fsDest) return;
+    if (g_curRt != g_fsDestKey) {
+        if (g_fsPending) FullscreenCopy(ctx);
+    } else if (g_fsCopied) {
+        g_fsPending = true;
+    }
+}
+
+// Present: a copy still pending (the target stayed bound to the end of the frame) is made now; the frame is over.
+void FullscreenEndFrame(ID3D11DeviceContext* ctx) {
+    if (g_fsPending && ctx) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            Logf("TAKEOVER fullscreen: the display's target was still bound at Present, copied there");
+        }
+        FullscreenCopy(ctx);
+    }
+    g_fsPending = false;
+    g_fsCopied = false;
+    if (g_fsDest) g_fsDest->Release();
+    g_fsDest = nullptr;
+    g_fsDestKey = nullptr;
+}
+
 // True if this draw shows the screen on a display that keeps the game's picture.
 bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
     if (PassThroughForCamera()) return false;  // reversing: nothing of ours is bound, so nothing to swap back
@@ -1025,6 +1161,7 @@ bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
         g_fitResetDone = true;
         FitReset("the displays are told apart now: measure the one that shows CarPlay");
     }
+    if (!hidden) FullscreenArm(ctx);
     return hidden;
 }
 
@@ -1137,6 +1274,7 @@ void STDMETHODCALLTYPE HookOMSetRT(ID3D11DeviceContext* ctx, UINT n, ID3D11Rende
         }
     }
     g_omSetRt(ctx, n, rtvs, dsv);
+    if (!g_off && ctx == g_screenCtx) FullscreenOnBind(ctx);  // after the original: the copy goes to an unbound target
 }
 
 // Infotainment button without the texture changing hands (Scania): the dashboard's render target is still in use but the
@@ -1293,6 +1431,7 @@ void UploadTakeoverFrame(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const F
         g_bar[1] = frame.barY0;
         g_bar[2] = frame.barX1;
         g_bar[3] = frame.barY1;
+        g_fsUploadedW = g_fsUploadedH = 0;  // the map goes into our texture at draw time (ComposeMapPage)
         const int w = g_bar[2] - g_bar[0], h = g_bar[3] - g_bar[1];
         if (w <= 0 || h <= 0) {
             g_barPixels.clear();
@@ -1324,6 +1463,9 @@ void UploadTakeoverFrame(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const F
                frame.width);
     }
     ctx->UpdateSubresource(tex, 0, nullptr, g_swizzle.data(), frame.width * 4, 0);
+    g_fsUploadedTo = tex;  // what the full-screen copy may take from it (FullscreenCopy)
+    g_fsUploadedW = frame.fsW;
+    g_fsUploadedH = frame.fsH;
 }
 
 // Map page: right before the display draws, our texture becomes the game's map of this frame plus the bar.
@@ -1344,6 +1486,7 @@ void ComposeMapPage(ID3D11DeviceContext* ctx) {
         game->GetDesc(&b);
         if (a.Width == b.Width && a.Height == b.Height) {
             ctx->CopyResource(ours, game);
+            g_fsUploadedW = g_fsUploadedH = 0;  // no full-screen page in it any more
             const int w = g_bar[2] - g_bar[0], h = g_bar[3] - g_bar[1];
             static int logged = 0;
             if (logged < 3 || (g_frameNo % 900) == 0) {  // a few times, then every ~15 s on the map page
@@ -1761,6 +1904,7 @@ void OnFrame(IDXGISwapChain* sc) {
 
     if (g_mode.load() == kRecording && GetTickCount64() >= g_recordUntil) FinishRecording();
     TakeoverAutoTick();
+    FullscreenEndFrame(g_screenCtx);  // before the upload: a pending copy is of the page the flags describe
     UploadScreenFrame();
     EtaUpload();
     TouchOnPresent(sc);
@@ -2079,6 +2223,41 @@ void TakeoverSetVehicle(const std::string& vehicleId) {
     if (g_cameraVehicle.exchange(camera) != camera || camera)
         Logf("TAKEOVER vehicle '%s': %s", vehicleId.c_str(),
              camera ? "backup camera, the game's screen shows in reverse" : "no backup camera, the picture stays in reverse");
+    // [screen] takeover_fullscreen: "id:WxH" entries, the id matched as a part of the vehicle id like reverse_camera.
+    float aspect = 0.0f;
+    const std::string& full = GetSettings().takeoverFullscreen;
+    for (size_t a = 0; a <= full.size() && aspect <= 0.0f;) {
+        size_t b = full.find(',', a);
+        if (b == std::string::npos) b = full.size();
+        std::string tok = full.substr(a, b - a);
+        a = b + 1;
+        const size_t colon = tok.find(':');
+        if (colon == std::string::npos) continue;
+        int w = 0, h = 0;
+        if (sscanf(tok.c_str() + colon + 1, " %dx%d", &w, &h) != 2 || w <= 0 || h <= 0) continue;
+        tok.erase(colon);
+        while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
+        while (!tok.empty() && tok.back() == ' ') tok.pop_back();
+        if (!tok.empty() && id.find(tok) != std::string::npos) aspect = static_cast<float>(w) / static_cast<float>(h);
+    }
+    if (g_fsAspect.exchange(aspect) != aspect) {
+        g_fsTarget = 0;  // learned again from this vehicle's display (FullscreenArm)
+        g_fsUnsupported = false;
+        if (aspect > 0.0f) Logf("TAKEOVER vehicle '%s': full-screen music and trip pages, screen shape %.3f", vehicleId.c_str(), aspect);
+    }
+}
+
+bool TakeoverFullscreen(float& aspect, int& w, int& h) {
+    const float a = g_fsAspect.load(std::memory_order_relaxed);
+    if (a <= 0.0f || !g_takeover.load(std::memory_order_relaxed) || g_fsUnsupported.load(std::memory_order_relaxed)) return false;
+    if (g_page.load(std::memory_order_relaxed) == kPageMap) return false;
+    const uint32_t t = g_fsTarget.load(std::memory_order_relaxed);
+    const int tw = static_cast<int>(t >> 16), th = static_cast<int>(t & 0xffff);
+    if (tw < 64 || th < 64 || tw > static_cast<int>(kScreenWidth) || th > static_cast<int>(kScreenHeight)) return false;
+    aspect = a;
+    w = tw;
+    h = th;
+    return true;
 }
 
 void TakeoverSetReverse(bool reversing) {

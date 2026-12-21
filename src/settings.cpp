@@ -136,6 +136,15 @@ void LoadSettings(const std::wstring& dir) {
         }
         g_settings.reverseCameraVehicles = c;
     }
+    {
+        wchar_t full[512] = {};
+        GetPrivateProfileStringW(L"screen", L"takeover_fullscreen", L"ford.f150_23:1280x800,ford.bronco_24:1280x800,dodge.challengr_23:1280x800,ram.1500_25:560x900", full, 512, ini.c_str());
+        std::string c;
+        for (const wchar_t* p = full; *p; ++p) {
+            if (*p < 128) c += static_cast<char>(tolower(static_cast<int>(*p)));
+        }
+        g_settings.takeoverFullscreen = c;
+    }
     g_settings.ini = ini;
     g_settings.autoFit = static_cast<int>(GetPrivateProfileIntW(L"screen", L"auto_fit", 1, ini.c_str()));
 
