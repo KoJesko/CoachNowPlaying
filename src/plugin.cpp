@@ -232,11 +232,13 @@ SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const info, const scs
     if (!c || !c->id) return;
     if (strcmp(c->id, "truck") == 0) {
         if (g_truckTick.load() == 0) g_truckTick = GetTickCount64();
-        std::string ident;
+        std::string ident, id;
         for (const scs_named_value_t* a = c->attributes; a && a->name; ++a) {
             if (a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value &&
                 (strcmp(a->name, "brand_id") == 0 || strcmp(a->name, "id") == 0 || strcmp(a->name, "name") == 0))
                 ident += std::string(a->value.value_string.value) + " ";
+            if (a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value && strcmp(a->name, "id") == 0)
+                id = a->value.value_string.value;
         }
         if (!ident.empty()) ep::PaxSetVehicle(ident);
         // number plate of the bus: drawn by the plugin on the rear luggage box (the game only uses the cabin's plate)
@@ -247,6 +249,8 @@ SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const info, const scs
             else if (strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_license_plate_country_id) == 0) country = a->value.value_string.value;
         }
         if (!plate.empty()) ep::EtaSetPlate(plate, country);
+        // GPS takeover: the model id, and the plate to tell two buses of the same model apart (display positions)
+        if (!id.empty()) ep::TakeoverSetVehicle(id, plate + " / " + country);
     } else if (strcmp(c->id, "bus_job") == 0) {
         ep::BusJobConfig(c->attributes);
     } else if (strcmp(c->id, "job") == 0) {

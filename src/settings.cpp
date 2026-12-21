@@ -107,8 +107,9 @@ void LoadSettings(const std::wstring& dir) {
     }
     g_settings.gpsTakeoverPick = static_cast<int>(GetPrivateProfileIntW(L"screen", L"gps_takeover_pick", 0, ini.c_str()));
     {
-        wchar_t hide[512] = {};
-        GetPrivateProfileStringW(L"screen", L"gps_takeover_hide", L"", hide, 512, ini.c_str());
+        // per-vehicle entries ("vehicle.id:display", about 100 characters each) add up: room for a few dozen
+        wchar_t hide[4096] = {};
+        GetPrivateProfileStringW(L"screen", L"gps_takeover_hide", L"", hide, 4096, ini.c_str());
         g_settings.gpsTakeoverHide = hide;
     }
     g_settings.ini = ini;

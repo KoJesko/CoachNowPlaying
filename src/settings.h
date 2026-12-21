@@ -35,8 +35,9 @@ struct Settings {
     bool gpsTakeover = false;
     bool gpsTakeoverAuto = false;
     int gpsTakeoverPick = 0;        // [screen] gps_takeover_pick: which matching texture to use first (-1 = start off)
-    // [screen] gps_takeover_hide: displays (meshes "indices:start:base", comma separated) that share the cab screen
-    // texture but keep the game's own picture, e.g. the middle of a Volvo 9700's instrument cluster. Ctrl+Shift+F11.
+    // [screen] gps_takeover_hide: displays (comma separated, "vehicle.id:" in front = for that vehicle only) that share
+    // the cab screen texture but keep the game's own picture, e.g. the middle of a Volvo 9700's instrument cluster.
+    // Ctrl+Shift+F11.
     std::wstring gpsTakeoverHide;
     std::wstring ini;               // full path of CoachNowPlaying.ini
 };
