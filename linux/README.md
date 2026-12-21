@@ -18,6 +18,33 @@ It's the **same bridge** (service, port and protocol) as CoachNowPlaying's Linux
 EtsNowPlaying uses it as it is. See CoachNowPlaying's
 [README](https://github.com/KoJesko/CoachNowPlaying/blob/linux/linux/README.md) for what it shows for Local Radio.
 
+## Which version to use
+
+```mermaid
+flowchart TD
+    start(["Which game?"]) --> ets2{"ETS2: do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    start --> ats{"ATS: what do you drive?"}
+
+    ets2 -- "yes" --> cnp["Plugin: CoachNowPlaying"]
+    ets2 -- "no" --> etsnp2["Plugin: EtsNowPlaying"]
+    cnp --> ets2veh{"Vehicle?"}
+    etsnp2 --> ets2veh
+    ets2veh -- "coach" --> coaches["Mod: [Coaches] Car Play"]
+    ets2veh -- "truck" --> tmp{"On TruckersMP?"}
+    tmp -- "no" --> trucks["Mod: [Trucks] Car Play"]
+    tmp -- "yes (no Workshop mods)" --> nomod["No mod: picture on the<br/>game's own cab screen"]
+
+    ats -- "Road Trip car<br/>(F-150, Bronco, Challenger, RAM 1500)" --> rt["Plugin: EtsNowPlaying<br/>Mod: EtsNowPlaying Road Trip screens<br/>(tools/gen_roadtrip_mod.py)"]
+    ats -- "truck or other car" --> atsnomod["Plugin: EtsNowPlaying<br/>No mod: picture on the<br/>game's own cab screen"]
+```
+
+Only one of the two plugins can be in a game's `plugins` folder, so the plugin is chosen per game and the mod per
+vehicle. Every way keeps the backup camera: the CarPlay mods leave the game's park camera page alone, and without a mod
+the game's own screen shows while you reverse.
+
+On Linux, `./linux/install.sh` installs EtsNowPlaying and the Road Trip screens; it skips a game that has
+CoachNowPlaying.dll (see below).
+
 ## Install
 
 Needs: the game under Proton, Python 3 with PyGObject (preinstalled on KDE/GNOME), and optionally `songrec` and

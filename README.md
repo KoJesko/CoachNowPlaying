@@ -40,6 +40,28 @@ number plate) are in CoachNowPlaying; use that one for coaches.
 
 ## Which screen
 
+```mermaid
+flowchart TD
+    start(["Which game?"]) --> ets2{"ETS2: do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    start --> ats{"ATS: what do you drive?"}
+
+    ets2 -- "yes" --> cnp["Plugin: CoachNowPlaying"]
+    ets2 -- "no" --> etsnp2["Plugin: EtsNowPlaying"]
+    cnp --> ets2veh{"Vehicle?"}
+    etsnp2 --> ets2veh
+    ets2veh -- "coach" --> coaches["Mod: [Coaches] Car Play"]
+    ets2veh -- "truck" --> tmp{"On TruckersMP?"}
+    tmp -- "no" --> trucks["Mod: [Trucks] Car Play"]
+    tmp -- "yes (no Workshop mods)" --> nomod["No mod: picture on the<br/>game's own cab screen"]
+
+    ats -- "Road Trip car<br/>(F-150, Bronco, Challenger, RAM 1500)" --> rt["Plugin: EtsNowPlaying<br/>Mod: EtsNowPlaying Road Trip screens<br/>(tools/gen_roadtrip_mod.py)"]
+    ats -- "truck or other car" --> atsnomod["Plugin: EtsNowPlaying<br/>No mod: picture on the<br/>game's own cab screen"]
+```
+
+Only one of the two plugins can be in a game's `plugins` folder, so the plugin is chosen per game and the mod per
+vehicle. Every way keeps the backup camera: the CarPlay mods leave the game's park camera page alone, and without a mod
+the game's own screen shows while you reverse.
+
 | You drive | Use | What you get |
 |---|---|---|
 | **ETS2 trucks** | Workshop mod [**[Trucks] Car Play**](https://steamcommunity.com/sharedfiles/filedetails/?id=3839757500) by dias | CarPlay-style screen: map with now-playing bar, music page, arrival time as a clock time, speed limit sign |
