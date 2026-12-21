@@ -34,7 +34,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scs_hashfs import HashFs  # noqa: E402
 
-MOD_VERSION = "1.3.1"
+MOD_VERSION = "1.3.2"
 ATS_APPID = "270880"
 
 # Vehicles with an infotainment screen, by DLC archive. Cars without one (Mustang 1967, Charger 1970, Viper GTS,
@@ -46,7 +46,7 @@ VEHICLES = {
 
 # The plugin's placeholders: BC3, one mip, 1996 high, told apart by their width (see src/eta_screen.cpp and
 # src/screen_assets.h). Same folder and names as the ETS2 CarPlay mods, so one plugin works with all of them.
-PLACEHOLDERS = {"dock": 108, "docktall": 116}  # the dock; docktall for a tall (portrait) screen
+PLACEHOLDERS = {"dock": 108, "docktall": 116, "dockseat": 124}  # the dock; docktall for a tall (portrait) screen
 # The music page fills each car's free screen area; its placeholder np_a<k> is 400 + 4k wide, k = round(shape x 50),
 # shape = width / height of the element. The plugin reads the shape from that width (src/screen_assets.h).
 SHAPE_BASE = 400
@@ -55,6 +55,7 @@ PH_DIR = "/material/ui/cpc_np"
 
 DOCK_ASPECT = 1344 / 96      # the now-playing dock: the plugin's texture is 1344 x 96 ...
 DOCK_TALL_ASPECT = 768 / 108  # ... and 768 x 108 on a tall screen
+DOCK_SEAT_ASPECT = 1344 / 136  # seated under a taller selected tab: text in the top 96 rows, the bottom plain
 
 
 
@@ -341,6 +342,7 @@ def patch_screen(text, path):
             seated = True
     bar = dock_rect(dock_area, widgets, DOCK_TALL_ASPECT if tall else DOCK_ASPECT)
     layer_map = top(map_page) + 1
+    dock_ph = "docktall" if tall else "dock"
     if seated:
         # The selected tab (Nav) stands higher than the others, into the dock: the dock goes in a layer of its own right
         # below the tabs that reach into it (everything from there up moves up one), so the tab is drawn over it.
@@ -353,8 +355,11 @@ def patch_screen(text, path):
             layer_map = min(reach)
             text = shift_layers(text, layer_map)
             u = units(text)
+            if not tall:  # the taller tab covers the dock's bottom: the variant with the text in its top part
+                dock_ph = "dockseat"
+                bar = dock_rect(dock_area, widgets, DOCK_SEAT_ASPECT)
     new = [element(".etsnp.dock", map_page, layer_map, bar,
-                   f"<img src={PH_DIR}/{'docktall' if tall else 'dock'}.mat xscale=stretch yscale=stretch>")]
+                   f"<img src={PH_DIR}/{dock_ph}.mat xscale=stretch yscale=stretch>")]
 
     # music page: the plugin's picture over the whole free area, just above the page's own background; its placeholder
     # tells the plugin the shape (wide layout, or portrait when taller than wide). The park camera is lifted above it

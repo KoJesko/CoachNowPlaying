@@ -279,7 +279,7 @@ ComPtr<IDWriteTextFormat> Renderer::Format(float size, DWRITE_FONT_WEIGHT weight
     if (it != formats_.end()) return it->second;
 
     ComPtr<IDWriteTextFormat> fmt;
-    if (FAILED(dw_->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+    if (FAILED(dw_->CreateTextFormat(UiFontFace(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
                                      size, L"en-us", fmt.GetAddressOf()))) return nullptr;
     fmt->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
     ComPtr<IDWriteInlineObject> sign;

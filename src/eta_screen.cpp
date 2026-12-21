@@ -67,7 +67,7 @@ struct Field {
 // Colours match the mod: card 0xFF1A1E26, text 0xFFE4E7EC, sign digits 0xFF101215.
 // EtsNowPlaying: the coach-only fields of CoachNowPlaying (passenger TV 1024x760, number plate 12, next bus stop 76)
 // are left out; their placeholders, if a coach mod is loaded, simply stay transparent.
-constexpr int kFieldCount = 10;
+constexpr int kFieldCount = 11;
 Field g_fields[kFieldCount] = {
     {"ETA", 52, 1996, 256, 96, true, RGB(0x1A, 0x1E, 0x26), RGB(0xE4, 0xE7, 0xEC), 84, false, L"Segoe UI Semibold", FW_SEMIBOLD, 0},
     {"LIMIT", 44, 1996, 128, 128, false, RGB(0, 0, 0), RGB(0x10, 0x12, 0x15), 54, true, L"Arial", FW_BOLD, 1},
@@ -82,6 +82,9 @@ Field g_fields[kFieldCount] = {
     // game stretches the texture onto the element: wide screens (14:1) and tall ones such as the RAM 1500 (7:1).
     {"DOCK", 108, 1996, 1344, 96, true, RGB(0x10, 0x14, 0x1B), RGB(0xEE, 0xF0, 0xF4), 0, false, L"Segoe UI Semibold", FW_SEMIBOLD, 11},
     {"DOCKTALL", 116, 1996, 768, 108, true, RGB(0x10, 0x14, 0x1B), RGB(0xEE, 0xF0, 0xF4), 0, false, L"Segoe UI Semibold", FW_SEMIBOLD, 11},
+    // A dock seated on a tab row whose selected tab stands higher (F-150, Bronco: Nav): the cover and text in the top
+    // 96 of 136 rows, the bottom plain, so the tab drawn over it covers no text.
+    {"DOCKSEAT", 124, 1996, 1344, 136, true, RGB(0x10, 0x14, 0x1B), RGB(0xEE, 0xF0, 0xF4), 0, false, L"Segoe UI Semibold", FW_SEMIBOLD, 12},
 };
 constexpr int kBootField = 3;  // index of "BOOT" above
 constexpr int kDockField = 8;  // index of "DOCK" above (its colours are used for the strip)
@@ -219,8 +222,10 @@ bool FontInstalled(const wchar_t* face) {
 
 HFONT UiCreateFont(int h, int w, int esc, int orient, int weight, DWORD italic, DWORD underline, DWORD strike, DWORD charset,
                    DWORD outPrec, DWORD clipPrec, DWORD quality, DWORD pitch, const wchar_t* face) {
-    // "Segoe UI Semibold" is a face of its own; without it the semibold weight of the fallback is used
-    const wchar_t* use = face && FontInstalled(face) ? face : L"Arial";
+    // "Segoe UI Semibold" is a face of its own; without it the semibold weight of the fallback is used. Under Wine the
+    // Segoe faces are mapped to Times New Roman (so they look installed): Arial there.
+    const bool segoe = face && wcsncmp(face, L"Segoe UI", 8) == 0;
+    const wchar_t* use = segoe && RunningUnderWine() ? L"Arial" : face && FontInstalled(face) ? face : L"Arial";
     return CreateFontW(h, w, esc, orient, weight, italic, underline, strike, charset, outPrec, clipPrec, quality, pitch, use);
 }
 
@@ -512,8 +517,9 @@ std::vector<uint8_t> DrawDock(const Field& f, const NowInfo& n) {
         return out;
     }
     HGDIOBJ oldBmp = SelectObject(dc, bmp);
-    const LONG W = static_cast<LONG>(f.w), H = static_cast<LONG>(f.h);
-    RECT all{0, 0, W, H};
+    const LONG W = static_cast<LONG>(f.w), HT = static_cast<LONG>(f.h);
+    const LONG H = f.kind == 12 ? HT * 96 / 136 : HT;  // the part with the cover and text (DOCKSEAT: the top)
+    RECT all{0, 0, W, HT};
     HBRUSH bg = CreateSolidBrush(f.bg);
     FillRect(dc, &all, bg);
     DeleteObject(bg);
@@ -931,7 +937,7 @@ void EtaUpload() {
         if (f.kind == 0 || f.kind == 9) EtaText(main, suffix);
         else if (f.kind == 1) LimitText(main);
         else if (f.kind == 7) StopText(main);
-        if (f.kind == 2 || f.kind == 10 || f.kind == 11) {
+        if (f.kind == 2 || f.kind == 10 || f.kind == 11 || f.kind == 12) {
             now = GetNow();
             key = now.key;
         } else if (f.kind == 4) {
@@ -976,7 +982,8 @@ void EtaUpload() {
                 case 5: draw = [fp] { return std::vector<uint8_t>(static_cast<size_t>(fp->w) * fp->h * 4, 0); }; break;
                 case 4: draw = [fp, bt] { return BootDraw(fp->w, fp->h, bt); }; break;
                 case 2: draw = [fp, now] { return DrawNowBar(*fp, now); }; break;
-                case 11: draw = [fp, now] { return DrawDock(*fp, now); }; break;
+                case 11:
+                case 12: draw = [fp, now] { return DrawDock(*fp, now); }; break;
                 case 10: draw = [fp, now] { return DrawMusicCard(*fp, now); }; break;
                 case 1: draw = [fp, main] { return DrawSign(*fp, main); }; break;
                 default: draw = [fp, main, suffix] { return Draw(*fp, main, suffix); }; break;
