@@ -96,8 +96,8 @@ Pages, like the CarPlay mods': the game's **Infotainment** button blanks the scr
 next page shows: **Map** (the game's map with the now-playing bar), **Music**, **Trip**.
 
 **Reverse gear:** on a vehicle with a backup camera (by default the Road Trip F-150, Bronco, Challenger and RAM 1500,
-`[screen] reverse_camera` in the INI), the game's own screen shows while reverse is engaged, so the
-camera appears as usual. Other vehicles keep the picture. With a CarPlay mod the game does this itself.
+`[screen] reverse_camera` in the INI), the game's own screen shows while reverse is engaged and until the game turns
+its camera off again, so the camera appears as usual. Other vehicles keep the picture. With a CarPlay mod the game does this itself.
 
 ## Where the code lives
 

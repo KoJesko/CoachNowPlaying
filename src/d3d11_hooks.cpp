@@ -52,24 +52,61 @@ std::mutex g_screenMx;
 // GPS takeover in use ([screen] gps_takeover=1, or auto until the mod's screen loads). Read on the render thread, set at
 // start; with gps_takeover=auto it pauses while a mod's screen is in use (TakeoverPauseForMod / TakeoverResume).
 std::atomic<bool> g_takeover{false};
-// Reverse gear (telemetry): while it is in, and kReverseHoldMs after, the takeover lets the game's own cab screen show,
-// so vehicles with a park/backup camera (ATS Road Trip cars, trucks with camera mirrors) show the camera as usual.
-// With a CarPlay mod nothing is needed: the game puts its park camera page (UI group 910/911) over the mod's pages.
-// The game leaves its camera page the moment reverse goes out, so the picture comes back at once (a hold left the music
-// page empty for 2 s with the Road Trip mod). Kept as a constant for vehicles that may need one.
-constexpr ULONGLONG kReverseHoldMs = 0;
+// Reverse gear (telemetry): while it is in, the plugin lets the game's own screen show, so vehicles with a park/backup
+// camera (ATS Road Trip cars) show the camera as usual. The game keeps its camera on for a while after reverse goes out
+// (a variable time), so the picture comes back when the game stops drawing the camera, not with the gear: the camera's
+// render texture is learned as the one that starts being drawn when reverse goes in (see NoteRenderTarget).
 std::atomic<bool> g_reverse{false};
-std::atomic<ULONGLONG> g_reverseUntil{0};
-std::atomic<bool> g_cameraVehicle{false};  // the current vehicle is listed in [screen] reverse_camera
+std::atomic<ULONGLONG> g_reverseUntil{0};       // reverse went out at this time (0 = never)
+std::atomic<ULONGLONG> g_reverseStart{0};       // reverse went in at this time
+std::atomic<bool> g_cameraVehicle{false};       // the current vehicle is listed in [screen] reverse_camera
+std::atomic<ULONGLONG> g_cameraRtSeen{0};       // the camera's render texture was drawn last at this time
+std::atomic<ULONGLONG> g_trackSince{0};         // render targets have been watched since (this vehicle)
+std::mutex g_rtMx;
+std::unordered_map<ID3D11Resource*, ULONGLONG> g_rtLastSeen;  // render textures and when they were last drawn into
+std::vector<ID3D11Resource*> g_cameraRts;                      // learned camera render textures (keys only)
+constexpr ULONGLONG kCameraLearnMs = 3000;      // a new render texture this soon after reverse goes in is the camera's
+constexpr ULONGLONG kCameraGoneMs = 150;        // not drawn for this long after reverse = the camera is off
+constexpr ULONGLONG kCameraMaxMs = 15000;       // never wait longer than this after reverse
 
-// Reversing in a vehicle with a backup camera: the game's own picture shows. Without a mod that is the
-// whole cab screen; with the Road Trip screens mod the music picture stays unswapped, so the mod's transparent
-// placeholder lets the camera page show through (the music page's layer is above the camera's on most cars).
+// Every render target the game binds (immediate context, camera vehicles only): learns the camera's.
+void NoteRenderTarget(ID3D11Resource* r) {
+    if (!r || !g_cameraVehicle.load(std::memory_order_relaxed)) return;
+    const ULONGLONG now = GetTickCount64();
+    std::lock_guard<std::mutex> lock(g_rtMx);
+    ULONGLONG& last = g_rtLastSeen[r];
+    const ULONGLONG prev = last;
+    last = now;
+    for (ID3D11Resource* c : g_cameraRts) {
+        if (c == r) {
+            g_cameraRtSeen.store(now, std::memory_order_relaxed);
+            return;
+        }
+    }
+    const ULONGLONG start = g_reverseStart.load(std::memory_order_relaxed);
+    const ULONGLONG since = g_trackSince.load(std::memory_order_relaxed);
+    // New since reverse went in (not drawn in the second before), and the normal ones are known (watched 2 s before).
+    if (g_reverse.load(std::memory_order_relaxed) && start != 0 && now - start < kCameraLearnMs && since != 0 &&
+        since + 2000 < start && (prev == 0 || prev + 1000 < start) && g_cameraRts.size() < 4) {
+        g_cameraRts.push_back(r);
+        g_cameraRtSeen.store(now, std::memory_order_relaxed);
+        Logf("TAKEOVER reverse: render texture %p starts with the park camera: the picture comes back when it stops",
+             static_cast<void*>(r));
+    }
+}
+
+// Reversing in a vehicle with a backup camera, or after it while the game still shows its camera: the game's own picture
+// shows. Without a mod that is the whole cab screen; with the Road Trip screens mod the music picture stays unswapped, so
+// the mod's transparent placeholder lets the camera page show through (the music page's layer is above the camera's).
 bool PassThroughForCamera() {
     if (!g_cameraVehicle.load(std::memory_order_relaxed)) return false;
     if (g_reverse.load(std::memory_order_relaxed)) return true;
-    const ULONGLONG until = g_reverseUntil.load(std::memory_order_relaxed);
-    return until != 0 && GetTickCount64() < until;
+    const ULONGLONG out = g_reverseUntil.load(std::memory_order_relaxed);
+    if (out == 0) return false;
+    const ULONGLONG now = GetTickCount64();
+    if (now - out > kCameraMaxMs) return false;
+    const ULONGLONG seen = g_cameraRtSeen.load(std::memory_order_relaxed);
+    return seen != 0 && now - seen < kCameraGoneMs;  // no camera learned: back at once
 }
 ID3D11Texture2D* g_placeholder = nullptr;  // the game's texture (we keep one reference to compare pointers safely)
 ID3D11Texture2D* g_ourTex = nullptr;       // our private BGRA texture
@@ -999,6 +1036,26 @@ void SwapScreenSlots(ID3D11DeviceContext* ctx, bool restore) {
 void STDMETHODCALLTYPE HookOMSetRT(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
                                    ID3D11DepthStencilView* dsv) {
     ID3D11Texture2D* shown = g_gpsShown;
+    if (!g_off && g_cameraVehicle.load(std::memory_order_relaxed) && n > 0 && rtvs && rtvs[0]) {
+        static std::atomic<ID3D11DeviceContext*> s_imm{nullptr};  // the immediate context (the device keeps it alive)
+        ID3D11DeviceContext* imm = s_imm.load(std::memory_order_relaxed);
+        if (!imm) {
+            ID3D11Device* dev = nullptr;
+            ctx->GetDevice(&dev);
+            if (dev) {
+                dev->GetImmediateContext(&imm);
+                if (imm) imm->Release();
+                dev->Release();
+                s_imm.store(imm);
+            }
+        }
+        if (imm == ctx) {
+            ID3D11Resource* r = nullptr;
+            rtvs[0]->GetResource(&r);
+            if (r) r->Release();
+            NoteRenderTarget(r);  // learns the park camera's render texture
+        }
+    }
     if (!g_off && ctx == g_screenCtx) {
         g_curRt = nullptr;
         if (n > 0 && rtvs && rtvs[0]) {
@@ -1822,9 +1879,8 @@ bool D3D11HooksInstall(bool replaceTexture, bool uploadFrames, bool touch) {
          reinterpret_cast<void**>(&g_createSrv));
     hook("PSSetShaderResources", psSetSrv, reinterpret_cast<void*>(&HookPSSetSRV),
          reinterpret_cast<void**>(&g_psSetSrv));
-    if (GetSettings().gpsTakeover) {
-        hook("OMSetRenderTargets", omSetRt, reinterpret_cast<void*>(&HookOMSetRT), reinterpret_cast<void**>(&g_omSetRt));
-    }
+    // Always: the takeover's page detection, and the park camera's render texture (reverse) with or without a mod.
+    hook("OMSetRenderTargets", omSetRt, reinterpret_cast<void*>(&HookOMSetRT), reinterpret_cast<void**>(&g_omSetRt));
     if (touch || FitEnabled() || GetSettings().gpsTakeover) {  // draw hooks cost a little on every draw call, so only when they are needed
         hook("DrawIndexed", drawIndexed, reinterpret_cast<void*>(&HookDrawIndexed), reinterpret_cast<void**>(&g_drawIndexed));
         hook("DrawIndexedInstanced", drawIndexedInstanced, reinterpret_cast<void*>(&HookDrawIndexedInstanced),
@@ -1887,6 +1943,14 @@ void TakeoverSetVehicle(const std::string& vehicleId) {
         camera = !tok.empty() && id.find(tok) != std::string::npos;
         a = b + 1;
     }
+    {
+        std::lock_guard<std::mutex> lock(g_rtMx);
+        g_rtLastSeen.clear();
+        g_cameraRts.clear();
+    }
+    g_cameraRtSeen = 0;
+    g_reverseUntil = 0;
+    g_trackSince = camera ? GetTickCount64() : 0;
     if (g_cameraVehicle.exchange(camera) != camera || camera)
         Logf("TAKEOVER vehicle '%s': %s", vehicleId.c_str(),
              camera ? "backup camera, the game's screen shows in reverse" : "no backup camera, the picture stays in reverse");
@@ -1894,12 +1958,13 @@ void TakeoverSetVehicle(const std::string& vehicleId) {
 
 void TakeoverSetReverse(bool reversing) {
     if (reversing) {
+        if (!g_reverse.load()) g_reverseStart.store(GetTickCount64());
         if (!g_reverse.exchange(true) && g_cameraVehicle.load())
             Logf("TAKEOVER reverse gear: the game's screen (park camera) shows");
         return;
     }
     if (!g_reverse.load()) return;
-    g_reverseUntil.store(GetTickCount64() + kReverseHoldMs);  // the hold first, so the screen never flashes back between
+    g_reverseUntil.store(GetTickCount64());  // before g_reverse: the screen never flashes back in between
     g_reverse.store(false);
 }
 }  // namespace ep
