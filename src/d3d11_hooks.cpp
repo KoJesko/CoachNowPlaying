@@ -1,6 +1,7 @@
 #include "d3d11_hooks.h"
 
 #include "engine_hooks.h"
+#include "eta_screen.h"
 #include "log.h"
 #include "renderer.h"
 #include "screen_assets.h"
@@ -13,6 +14,9 @@
 #include <dxgi1_2.h>
 
 #include <algorithm>
+#include <bitset>
+#include <cmath>
+#include <cwchar>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -33,6 +37,8 @@ using CreateTex2DFn = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_TEX
 PresentFn g_present;
 Present1Fn g_present1;
 PSSetSRVFn g_psSetSrv;
+using OMSetRTFn = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, ID3D11RenderTargetView* const*, ID3D11DepthStencilView*);
+OMSetRTFn g_omSetRt;
 CreateSRVFn g_createSrv;
 CreateTex2DFn g_createTex2D;
 std::atomic<bool> g_off{false};
@@ -44,10 +50,15 @@ std::atomic<bool> g_off{false};
 // of our own BGRA texture instead. The renderer's frames are copied into that texture from Present.
 // ---------------------------------------------------------------------------------------------
 std::mutex g_screenMx;
+// GPS takeover in use ([screen] gps_takeover=1, or auto until the mod's screen loads). Read on the render thread, set at
+// start and cleared once by TakeoverStopForMod.
+std::atomic<bool> g_takeover{false};
 ID3D11Texture2D* g_placeholder = nullptr;  // the game's texture (we keep one reference to compare pointers safely)
 ID3D11Texture2D* g_ourTex = nullptr;       // our private BGRA texture
 ID3D11ShaderResourceView* g_ourSrv = nullptr;
 std::atomic<ID3D11ShaderResourceView*> g_ourSrvAtomic{nullptr};
+// last time the game bound the MUSIK placeholder (= the music page is being drawn); uploads pause while it is hidden
+std::atomic<ULONGLONG> g_screenBoundTick{0};
 bool g_placeholderSrgb = false;
 
 constexpr int kMaxSwap = 8;
@@ -79,16 +90,32 @@ void LogDesc(const char* what, const D3D11_TEXTURE2D_DESC& d, bool hasInit) {
          static_cast<unsigned>(d.Usage), d.BindFlags, d.CPUAccessFlags, d.MiscFlags, hasInit ? 1 : 0);
 }
 
-// Our placeholder file is a plain BC3 texture with one mip level, created without data, shortly after the game was made to
-// look it up. Other game textures can have the same size (a curb strip is 64x2048 too), so every one of these has to match:
-// the same size alone once made the plugin treat a road texture as the screen.
+// CoachNowPlaying: the placeholder is the mod's own file /material/ui/cpc_np/np.dds, a BC3 texture with one mip level
+// and the deliberately odd size 60x1996 that no game texture uses. The game creates it without data (it streams the
+// pixels in later), so it can only be recognised by its description: every field has to match.
 bool IsPlaceholder(const D3D11_TEXTURE2D_DESC* d) {
     return d->Width == kPlaceholderWidth && d->Height == kPlaceholderHeight && d->ArraySize == 1 && d->MipLevels == 1 &&
            d->SampleDesc.Count == 1 && d->Usage == D3D11_USAGE_DEFAULT && d->BindFlags == D3D11_BIND_SHADER_RESOURCE &&
            d->CPUAccessFlags == 0 && d->MiscFlags == 0 &&
            (d->Format == DXGI_FORMAT_BC3_UNORM || d->Format == DXGI_FORMAT_BC3_UNORM_SRGB ||
-            d->Format == DXGI_FORMAT_BC3_TYPELESS) &&
-           EngineRedirectRecent(60000);
+            d->Format == DXGI_FORMAT_BC3_TYPELESS);
+}
+
+bool IsSrgbFormat(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_BC3_UNORM_SRGB || f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+}
+
+// GPS takeover (no mod, e.g. TruckersMP): the game draws its cab screen into a 1024x1024 RGBA8 render target that is
+// also sampled (bind = shader resource | render target). Found with the texture finder on 2026-11-25: on a coach only
+// 2 of ~1750 bound textures look like this, so the user picks the right one with Ctrl+Shift+F10.
+// Idea credit: PrismTextureStreamer by Baldywaldy09 showed that a plugin can take over a cab screen on TruckersMP
+// (https://github.com/Baldywaldy09/PrismTextureStreamer). No code taken from it; this reuses the placeholder swap.
+bool IsGpsRenderTarget(const D3D11_TEXTURE2D_DESC* d) {
+    return d->Width == 1024 && d->Height == 1024 && d->ArraySize == 1 && d->MipLevels == 1 && d->SampleDesc.Count == 1 &&
+           d->Usage == D3D11_USAGE_DEFAULT && d->BindFlags == (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET) &&
+           d->CPUAccessFlags == 0 && d->MiscFlags == 0 &&
+           (d->Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || d->Format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+            d->Format == DXGI_FORMAT_R8G8B8A8_TYPELESS);
 }
 
 bool IsSwapSrv(ID3D11ShaderResourceView* s) {
@@ -125,7 +152,9 @@ void OnPlaceholderCreated(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& d, ID3D
     nd.Height = kScreenHeight;
     nd.MipLevels = 1;
     nd.ArraySize = 1;
-    nd.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
+    // GPS takeover: the same format family as the game's cab screen texture (RGBA8), so the map page can copy the game's
+    // map into ours on the GPU. The renderer's BGRA frames are converted when they are uploaded.
+    nd.Format = g_takeover ? DXGI_FORMAT_R8G8B8A8_TYPELESS : DXGI_FORMAT_B8G8R8A8_TYPELESS;
     nd.SampleDesc.Count = 1;
     nd.Usage = D3D11_USAGE_DEFAULT;
     nd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -147,7 +176,7 @@ void OnPlaceholderCreated(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& d, ID3D
     g_ourTex = tex;
     g_placeholder = placeholder;
     g_placeholder->AddRef();
-    g_placeholderSrgb = d.Format == DXGI_FORMAT_BC3_UNORM_SRGB;
+    g_placeholderSrgb = IsSrgbFormat(d.Format);
     Logf("SCREEN our %ux%u texture created next to the game's placeholder %p (thread %lu)", nd.Width, nd.Height,
          static_cast<void*>(placeholder), GetCurrentThreadId());
     FitReset("new screen texture");  // a new truck / reload: measure the display again
@@ -159,10 +188,11 @@ void OnPlaceholderViewCreated(ID3D11Device* dev, ID3D11ShaderResourceView* gameV
                               const D3D11_SHADER_RESOURCE_VIEW_DESC* desc) {
     std::lock_guard<std::mutex> lock(g_screenMx);
     if (!g_ourTex) return;
-    bool srgb = desc ? desc->Format == DXGI_FORMAT_BC3_UNORM_SRGB : g_placeholderSrgb;
+    bool srgb = desc && desc->Format != DXGI_FORMAT_UNKNOWN ? IsSrgbFormat(desc->Format) : g_placeholderSrgb;
 
     D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
-    vd.Format = srgb ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (g_takeover) vd.Format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+    else vd.Format = srgb ? DXGI_FORMAT_B8G8R8A8_UNORM_SRGB : DXGI_FORMAT_B8G8R8A8_UNORM;
     vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
     vd.Texture2D.MipLevels = 1;
     ID3D11ShaderResourceView* ours = nullptr;
@@ -181,6 +211,705 @@ void OnPlaceholderViewCreated(ID3D11Device* dev, ID3D11ShaderResourceView* gameV
          srgb ? "sRGB" : "linear");
 }
 
+// ---- GPS takeover ---------------------------------------------------------------------------------------------------
+// The game makes these render targets in pairs (cab screen first, then a second one of the same size) and throws them
+// away and makes new ones whenever the bus is switched off and on again. So the picture follows the screen itself:
+// when the texture we show is released, the first one the game makes next is the new screen.
+struct GpsCand {
+    ID3D11Texture2D* tex;  // one reference held by us
+    D3D11_TEXTURE2D_DESC desc;
+    std::vector<ID3D11ShaderResourceView*> views;  // the game's views of it (keys only, no reference)
+    unsigned seq;  // creation number: the game makes them in pairs, odd = second of a pair (the flipped copy)
+};
+unsigned g_gpsSeq = 0;
+std::vector<GpsCand> g_gps;            // under g_screenMx, in creation order
+std::atomic<bool> g_drawsReset{false};
+std::atomic<int> g_page{kPageMusic};  // GPS takeover page (see TakeoverPage)
+ULONGLONG g_shownPairTick = 0;        // when the screen texture now in use was made
+void OnScreenCameBack(ULONGLONG oldPairTick);
+std::atomic<bool> g_takeoverFlip{false};  // shown texture is the second of its pair (a flipped copy of the first)  // a new screen texture: the displays drawn from it are found again
+ID3D11Texture2D* g_gpsShown = nullptr;  // candidate showing our picture, nullptr = none
+bool g_gpsOff = false;                 // switched off with Ctrl+Shift+F10: the stock screen stays until switched on
+int g_gpsSkip = 0;                     // [screen] gps_takeover_pick: skip this many first candidates at the start
+int g_gpsLogged = 0;
+
+// Only we still hold it (our candidate reference, plus the placeholder reference if it is shown): the game let go.
+bool OnlyWeHold(ID3D11Texture2D* t) {
+    const ULONG ours = 1 + (t == g_placeholder ? 1 : 0);
+    t->AddRef();
+    return t->Release() <= ours;
+}
+
+void ClearSwapSrvs() {
+    for (auto& slot : g_swap) slot.store(nullptr);
+}
+
+// Show our picture on `tex` (a known candidate) or on nothing (nullptr). Called without g_screenMx held.
+void GpsSelect(ID3D11Texture2D* tex, const char* why) {
+    GpsCand cand{};
+    size_t index = 0, count = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        ClearSwapSrvs();
+        g_gpsShown = nullptr;
+        g_takeoverFlip.store(false);
+        g_drawsReset.store(true);
+        count = g_gps.size();
+        for (size_t i = 0; tex && i < g_gps.size(); ++i) {
+            if (g_gps[i].tex == tex) {
+                cand = g_gps[i];
+                index = i;
+            }
+        }
+        if (!cand.tex) {
+            Logf("TAKEOVER off (%s): the stock cab screen shows (%zu candidates known)", why, count);
+            return;
+        }
+        g_gpsShown = cand.tex;
+        g_takeoverFlip.store(cand.seq % 2 == 1);
+        cand.tex->AddRef();
+    }
+    ID3D11Device* dev = nullptr;
+    cand.tex->GetDevice(&dev);
+    if (dev) {
+        OnPlaceholderCreated(dev, cand.desc, cand.tex, false);  // our BGRA texture + this texture as "placeholder"
+        for (ID3D11ShaderResourceView* v : cand.views) OnPlaceholderViewCreated(dev, v, nullptr);
+        Logf("TAKEOVER CarPlay on candidate #%zu of %zu = %p (%s, %zu views%s)", index, count,
+             static_cast<void*>(cand.tex), why, cand.views.size(), cand.seq % 2 == 1 ? ", second of a pair: drawn flipped" : "");
+        dev->Release();
+    }
+    cand.tex->Release();
+}
+
+void OnGpsTargetCreated(const D3D11_TEXTURE2D_DESC& d, ID3D11Texture2D* tex) {
+    bool select = false, lostShown = false;
+    size_t index = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        for (size_t i = 0; i < g_gps.size();) {  // forget screens the game has let go of
+            if (OnlyWeHold(g_gps[i].tex)) {
+                if (g_gps[i].tex == g_gpsShown) {
+                    g_gpsShown = nullptr;
+                    ClearSwapSrvs();
+                    lostShown = true;
+                }
+                g_gps[i].tex->Release();
+                g_gps.erase(g_gps.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
+        }
+        const unsigned seq = g_gpsSeq++;  // counted even when not kept, so the pair halves stay right
+        if (g_gps.size() >= 8) return;
+        tex->AddRef();
+        g_gps.push_back({tex, d, {}, seq});
+        if (lostShown) g_gpsSkip = std::max(0, GetSettings().gpsTakeoverPick);  // a new pair: same pick as at the start
+        index = g_gps.size() - 1;
+        if (!g_gpsOff && !g_gpsShown) {
+            if (g_gpsSkip > 0) --g_gpsSkip;
+            else select = true;
+        }
+    }
+    if (lostShown) {
+        Logf("TAKEOVER the shown screen was released by the game (Infotainment, bus switched off/on, reload)");
+    }
+    if (select || lostShown) g_shownPairTick = GetTickCount64();
+    if (g_gpsLogged < 16 || select) {
+        ++g_gpsLogged;
+        LogDesc("TAKEOVER cab screen candidate", d, false);
+        Logf("TAKEOVER candidate #%zu = %p%s", index, static_cast<void*>(tex), select ? " (shown)" : "");
+    }
+    if (select) GpsSelect(tex, lostShown ? "new screen after the old one was released" : "first screen");
+}
+
+// A new view may reuse the address of a released one: drop it from every candidate's list.
+void GpsForgetView(ID3D11ShaderResourceView* view) {
+    std::lock_guard<std::mutex> lock(g_screenMx);
+    for (GpsCand& c : g_gps) c.views.erase(std::remove(c.views.begin(), c.views.end(), view), c.views.end());
+}
+
+// A view of a known candidate: remember it, and swap it at once if that candidate is the one shown.
+void OnGpsViewCreated(ID3D11Device* dev, ID3D11Resource* res, ID3D11ShaderResourceView* view,
+                      const D3D11_SHADER_RESOURCE_VIEW_DESC* desc) {
+    bool shown = false;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        for (GpsCand& c : g_gps) {
+            if (c.tex != res) continue;
+            c.views.push_back(view);
+            shown = c.tex == g_gpsShown && g_placeholder == c.tex;
+            break;
+        }
+    }
+    if (shown) OnPlaceholderViewCreated(dev, view, desc);
+}
+
+// Ctrl+Shift+F10: next candidate -> ... -> off (stock screen) -> first candidate
+void GpsCycle() {
+    ID3D11Texture2D* next = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        size_t at = g_gps.size();
+        for (size_t i = 0; i < g_gps.size(); ++i) {
+            if (g_gps[i].tex == g_gpsShown) at = i;
+        }
+        if (!g_gpsShown) next = g_gps.empty() ? nullptr : g_gps[0].tex;
+        else if (at + 1 < g_gps.size()) next = g_gps[at + 1].tex;
+        g_gpsOff = next == nullptr;
+    }
+    GpsSelect(next, "Ctrl+Shift+F10");
+}
+
+// gps_takeover=auto and the mod's own CarPlay screen just loaded (single player with the mod): give the game's cab
+// screen back and let the mod path work as without the takeover.
+void TakeoverStopForMod() {
+    if (!g_takeover.exchange(false)) return;
+    GpsSelect(nullptr, "gps_takeover=auto: the mod's CarPlay screen is loaded, the mod shows the picture");
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        for (GpsCand& c : g_gps) c.tex->Release();
+        g_gps.clear();
+    }
+    FitDisable();
+    Logf("TAKEOVER off for this session (auto): the mod is loaded");
+}
+
+// ---- GPS takeover: which displays show the picture ------------------------------------------------------------------
+// Some vehicles draw two displays from the same cab screen texture: on the Volvo 9700 the centre screen AND the middle
+// of the instrument cluster (where the game shows the map). Swapping the texture puts CarPlay on both. Each display is
+// drawn on its own: a small quad from a vertex buffer the UI refills all the time (so its offsets change whenever the UI
+// does), into the display's own render target. So a display is recognised by that render target's size and the
+// viewport in it, which stay the same for a vehicle model. For a hidden display the draw hook binds the game's own view again, draws, and rebinds ours.
+// [screen] gps_takeover_hide lists the hidden meshes; Ctrl+Shift+F11 cycles: all displays -> only #0 -> only #1 -> ...
+// Everything here runs on the render thread (immediate context: binds, draws and Present).
+struct ScreenDraw {  // where a display is drawn: render target size, viewport, clip rectangle, order in the frame
+    int rtW, rtH, x, y, w, h;
+    int sx, sy, sw, sh;  // scissor rectangle (all 0 = none set)
+    int ord;             // n-th draw of the screen texture in this frame; -1 unless the order is needed to tell them apart
+    int px0, py0, px1, py1;  // the quad's corners on the dashboard target (pixels, or -1..1 x 1000); all 0 = unknown
+    bool operator==(const ScreenDraw& o) const {
+        return rtW == o.rtW && rtH == o.rtH && x == o.x && y == o.y && w == o.w && h == o.h && sx == o.sx &&
+               sy == o.sy && sw == o.sw && sh == o.sh && ord == o.ord && px0 == o.px0 && py0 == o.py0 && px1 == o.px1 &&
+               py1 == o.py1;
+    }
+};
+// On the Volvo 9700 both displays are drawn into the same 1024x512 target with the same viewport. If everything above
+// but the order is the same while two or more draws per frame show the screen, the order in the frame is used too.
+bool g_useOrder = false;
+int g_frameDraws = 0;       // screen draws so far in this frame
+int g_framesWithMany = 0;   // frames that drew the screen at least twice
+constexpr int kMaxDraws = 8;
+std::vector<ScreenDraw> g_draws;    // displays seen drawing the current screen texture, in first-seen order
+ULONGLONG g_drawTick[kMaxDraws] = {};  // last time each display was drawn with the screen texture
+std::atomic<ULONGLONG> g_rtTick{0};    // last time the game rendered into the shown screen texture
+std::vector<ScreenDraw> g_hidden;   // from [screen] gps_takeover_hide (may include meshes of other vehicles)
+ID3D11DeviceContext* g_screenCtx = nullptr;   // the immediate context that binds the screen (no reference)
+std::bitset<128> g_screenSlots;                // PS slots where we put our view instead of the game's
+ID3D11ShaderResourceView* g_screenOrig[128];   // the game's view in those slots (one of g_swap, no reference)
+
+void LoadHidden() {
+    g_hidden.clear();
+    const wchar_t* p = GetSettings().gpsTakeoverHide.c_str();
+    while (*p) {
+        ScreenDraw d{};
+        int used = 0;
+        if (swscanf(p, L" %dx%d@%d,%d,%d,%d/s%d,%d,%d,%d/o%d/p%d,%d,%d,%d%n", &d.rtW, &d.rtH, &d.x, &d.y, &d.w, &d.h, &d.sx,
+                    &d.sy, &d.sw, &d.sh, &d.ord, &d.px0, &d.py0, &d.px1, &d.py1, &used) == 15 && used > 0) {
+            // Only displays known by their position: an entry without one (from older builds) would match every display
+            // before the positions are in, hide them all and so stop the fit from ever measuring one.
+            if (d.px1 > d.px0 && d.py1 > d.py0) g_hidden.push_back(d);
+            p += used;
+        } else {
+            ++p;
+        }
+        while (*p == L',' || *p == L' ') ++p;
+    }
+}
+
+bool IsHidden(const ScreenDraw& d) { return std::find(g_hidden.begin(), g_hidden.end(), d) != g_hidden.end(); }
+
+void SaveHidden() {
+    std::wstring v;
+    for (const ScreenDraw& d : g_hidden) {
+        if (!(d.px1 > d.px0 && d.py1 > d.py0)) continue;  // see LoadHidden
+        wchar_t one[128];
+        swprintf(one, 128, L"%s%dx%d@%d,%d,%d,%d/s%d,%d,%d,%d/o%d/p%d,%d,%d,%d", v.empty() ? L"" : L",", d.rtW, d.rtH, d.x,
+                 d.y, d.w, d.h, d.sx, d.sy, d.sw, d.sh, d.ord, d.px0, d.py0, d.px1, d.py1);
+        v += one;
+    }
+    WritePrivateProfileStringW(L"screen", L"gps_takeover_hide", v.c_str(), GetSettings().ini.c_str());
+}
+
+// Called from the screen bind (HookPSSetSRV) on the immediate context: remember where our view went.
+void NoteScreenSlots(ID3D11DeviceContext* ctx, UINT start, UINT n, ID3D11ShaderResourceView* const* game, const bool* isScreen) {
+    if (g_screenCtx != ctx) {
+        if (ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return;
+        g_screenCtx = ctx;
+        g_screenSlots.reset();
+    }
+    for (UINT i = 0; i < n && start + i < 128; ++i) {
+        g_screenSlots.set(start + i, isScreen[i]);
+        if (isScreen[i]) g_screenOrig[start + i] = game[i];
+    }
+}
+
+// ---- where each display quad sits ------------------------------------------------------------------------------------
+// Once the fit has worked out the quad's vertex layout, the corners of every screen draw are copied into small staging
+// buffers and read kRing frames later (never waiting for the GPU). Draw number k of a frame is then known to be the quad
+// at that position, so a display keeps its identity whatever else is shown (cluster mode, infotainment page).
+constexpr int kRing = 4, kOrds = 4;
+ID3D11Buffer* g_posStage[kRing][kOrds] = {};
+bool g_posPending[kRing][kOrds] = {};
+int g_posFrame = 0;
+struct OrdPos {
+    bool ok = false;
+    int x0, y0, x1, y1;
+};
+OrdPos g_ordPos[kOrds];
+ID3D11Buffer* g_quadIb = nullptr;  // the index buffer + start the quads come from, and the first corner's index there
+UINT g_quadIbStart = ~0u;
+uint32_t g_quadMinIndex = 0;
+bool g_quadIbOk = false;
+bool g_posResolved = false;     // the current draw's display is known by its position
+bool g_isScreenDraw = false;    // the current draw shows the screen texture (set by ScreenDrawHidden)
+
+// Overlays: the game draws its own UI on top of the display (Volvo: search and zoom buttons, Scania: speed limit sign).
+// On the music and trip pages those draws are skipped: every quad batch drawn after the CarPlay display into the same
+// render target has its corners read back like the displays (kRing frames late); one that lies inside the display is
+// not drawn. The map page keeps them (they belong to the map).
+constexpr int kOverlays = 24, kOverlayQuads = 64;
+ID3D11Buffer* g_ovStage[kRing][kOverlays] = {};
+bool g_ovPending[kRing][kOverlays] = {};
+UINT g_ovVerts[kRing][kOverlays] = {};
+OrdPos g_ovPos[kOverlays];
+int g_overlayOrd = 0;
+bool g_carplayRectOk = false;           // the CarPlay display was drawn in this frame, at g_carplayRect
+OrdPos g_carplayRect;
+void* g_curRt = nullptr;                // render target bound now (resource pointer, no reference)
+void* g_carplayRt = nullptr;            // ... when the CarPlay display was drawn
+int g_overlaysHidden = 0;               // for the log
+bool g_carplayDrawn = false;            // a display showing CarPlay was drawn in this frame
+bool g_dashBound = false;               // the CarPlay display's render target was bound in this frame
+std::unordered_map<UINT, uint32_t> g_minIndex;  // first vertex index of the quad batch at each start (g_quadIb)
+ID3D11Buffer* g_minIndexIb = nullptr;
+bool g_overlayWhyLogged = false;
+bool g_fitResetDone = false;    // the fit was restarted once the displays could be told apart
+
+void CopyQuadCorners(ID3D11DeviceContext* ctx, int ord, UINT start, INT base, const QuadLayout& ql) {
+    if (ord >= kOrds) return;
+    ID3D11Buffer* ib = nullptr;
+    DXGI_FORMAT ibFmt = DXGI_FORMAT_UNKNOWN;
+    UINT ibOff = 0;
+    ctx->IAGetIndexBuffer(&ib, &ibFmt, &ibOff);
+    if (ib && (ib != g_quadIb || start != g_quadIbStart)) {  // index buffer of the quads: read once (a static pattern)
+        g_quadIb = ib;
+        g_quadIbStart = start;
+        g_quadIbOk = false;
+        const UINT isz = ibFmt == DXGI_FORMAT_R16_UINT ? 2 : ibFmt == DXGI_FORMAT_R32_UINT ? 4 : 0;
+        std::vector<uint8_t> bytes;
+        if (isz && FitReadBuffer(ctx, ib, ibOff + start * isz, 6 * isz, bytes)) {
+            uint32_t mn = ~0u;
+            for (int i = 0; i < 6; ++i) {
+                uint32_t v = 0;
+                memcpy(&v, &bytes[static_cast<size_t>(i) * isz], isz);
+                mn = std::min(mn, v);
+            }
+            g_quadMinIndex = mn;
+            g_quadIbOk = true;
+        }
+    }
+    if (ib) ib->Release();
+    if (!g_quadIbOk) return;
+    ID3D11Buffer* vb = nullptr;
+    UINT stride = 0, offset = 0;
+    ctx->IAGetVertexBuffers(0, 1, &vb, &stride, &offset);
+    if (!vb) return;
+    if (stride == ql.stride) {
+        ID3D11Buffer*& stage = g_posStage[g_posFrame][ord];
+        if (!stage) {
+            ID3D11Device* dev = nullptr;
+            ctx->GetDevice(&dev);
+            D3D11_BUFFER_DESC bd{};
+            bd.ByteWidth = 4 * 64;
+            bd.Usage = D3D11_USAGE_STAGING;
+            bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (dev) {
+                dev->CreateBuffer(&bd, nullptr, &stage);
+                dev->Release();
+            }
+        }
+        D3D11_BUFFER_DESC vd{};
+        vb->GetDesc(&vd);
+        const int64_t first = static_cast<int64_t>(offset) + (static_cast<int64_t>(base) + g_quadMinIndex) * stride;
+        if (stage && first >= 0 && first + 4 * stride <= vd.ByteWidth) {
+            D3D11_BOX box{static_cast<UINT>(first), 0, 0, static_cast<UINT>(first) + 4 * stride, 1, 1};
+            ctx->CopySubresourceRegion(stage, 0, 0, 0, 0, vb, 0, &box);
+            g_posPending[g_posFrame][ord] = true;
+        }
+    }
+    vb->Release();
+}
+
+// Once per frame (Present): read the oldest copies, then move on to the next ring slot.
+void ReadQuadCorners(ID3D11DeviceContext* ctx, const QuadLayout& ql) {
+    const int slot = (g_posFrame + 1) % kRing;  // written kRing-1 frames ago
+    for (int k = 0; k < kOrds; ++k) {
+        if (!g_posPending[slot][k] || !g_posStage[slot][k]) continue;
+        D3D11_MAPPED_SUBRESOURCE m{};
+        HRESULT hr = ctx->Map(g_posStage[slot][k], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) continue;  // try again next time round
+        g_posPending[slot][k] = false;
+        if (FAILED(hr)) continue;
+        double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+        for (int i = 0; i < 4; ++i) {
+            float xy[2];
+            memcpy(xy, static_cast<const uint8_t*>(m.pData) + static_cast<size_t>(i) * ql.stride + ql.posOffset, 8);
+            x0 = std::min(x0, static_cast<double>(xy[0]));
+            x1 = std::max(x1, static_cast<double>(xy[0]));
+            y0 = std::min(y0, static_cast<double>(xy[1]));
+            y1 = std::max(y1, static_cast<double>(xy[1]));
+        }
+        ctx->Unmap(g_posStage[slot][k], 0);
+        const double sc = ql.ndc ? 1000.0 : 1.0;
+        if (std::isfinite(x0 + x1 + y0 + y1) && std::fabs(x0) < 1e5 && std::fabs(y1) < 1e5) {
+            g_ordPos[k] = OrdPos{true, static_cast<int>(std::lround(x0 * sc)), static_cast<int>(std::lround(y0 * sc)),
+                                 static_cast<int>(std::lround(x1 * sc)), static_cast<int>(std::lround(y1 * sc))};
+        }
+    }
+    for (int k = 0; k < kOverlays; ++k) {
+        if (!g_ovPending[slot][k] || !g_ovStage[slot][k]) continue;
+        D3D11_MAPPED_SUBRESOURCE m{};
+        HRESULT hr = ctx->Map(g_ovStage[slot][k], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (hr == DXGI_ERROR_WAS_STILL_DRAWING) continue;
+        g_ovPending[slot][k] = false;
+        if (FAILED(hr)) continue;
+        double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+        for (UINT i = 0; i < g_ovVerts[slot][k]; ++i) {
+            float xy[2];
+            memcpy(xy, static_cast<const uint8_t*>(m.pData) + static_cast<size_t>(i) * ql.stride + ql.posOffset, 8);
+            x0 = std::min(x0, static_cast<double>(xy[0]));
+            x1 = std::max(x1, static_cast<double>(xy[0]));
+            y0 = std::min(y0, static_cast<double>(xy[1]));
+            y1 = std::max(y1, static_cast<double>(xy[1]));
+        }
+        ctx->Unmap(g_ovStage[slot][k], 0);
+        const double sc = ql.ndc ? 1000.0 : 1.0;
+        g_ovPos[k] = OrdPos{std::isfinite(x0 + x1 + y0 + y1) && std::fabs(x0) < 1e5 && std::fabs(y1) < 1e5,
+                            static_cast<int>(std::lround(x0 * sc)), static_cast<int>(std::lround(y0 * sc)),
+                            static_cast<int>(std::lround(x1 * sc)), static_cast<int>(std::lround(y1 * sc))};
+    }
+    g_posFrame = (g_posFrame + 1) % kRing;
+}
+
+// True if this draw is the game's own UI on top of the CarPlay display and should be skipped (music / trip page).
+bool OverlayHidden(ID3D11DeviceContext* ctx, UINT count, UINT start, INT base) {
+    if (g_page.load(std::memory_order_relaxed) == kPageMap || !g_carplayRectOk || ctx != g_screenCtx) return false;
+    if (g_curRt != g_carplayRt) return false;  // another render target: not on the display
+    if (count == 0 || count % 6 != 0 || count > 6 * kOverlayQuads) return false;
+    const QuadLayout ql = FitQuadLayout();
+    if (!ql.ok) return false;
+    ID3D11Buffer* ib = nullptr;
+    DXGI_FORMAT ibFmt = DXGI_FORMAT_UNKNOWN;
+    UINT ibOff = 0;
+    ctx->IAGetIndexBuffer(&ib, &ibFmt, &ibOff);
+    if (!ib) return false;
+    // First vertex of this batch: read once per start index from the (static) quad index buffer, then cached.
+    if (ib != g_minIndexIb) {
+        g_minIndexIb = ib;
+        g_minIndex.clear();
+    }
+    uint32_t minIdx = 0;
+    auto mi = g_minIndex.find(start);
+    if (mi != g_minIndex.end()) {
+        minIdx = mi->second;
+    } else if (g_minIndex.size() < 256) {
+        const UINT isz = ibFmt == DXGI_FORMAT_R16_UINT ? 2 : ibFmt == DXGI_FORMAT_R32_UINT ? 4 : 0;
+        std::vector<uint8_t> bytes;
+        uint32_t mn = ~0u, mx = 0;
+        if (isz && FitReadBuffer(ctx, ib, ibOff + start * isz, count * isz, bytes)) {
+            for (UINT i = 0; i < count; ++i) {
+                uint32_t v = 0;
+                memcpy(&v, &bytes[static_cast<size_t>(i) * isz], isz);
+                mn = std::min(mn, v);
+                mx = std::max(mx, v);
+            }
+        }
+        // Only plain quad batches: count/6 quads use exactly count/6*4 consecutive vertices.
+        minIdx = (mn != ~0u && mx - mn + 1 == count / 6 * 4) ? mn : ~0u;
+        g_minIndex[start] = minIdx;
+    } else {
+        minIdx = ~0u;
+    }
+    ib->Release();
+    if (minIdx == ~0u) {
+        if (!g_overlayWhyLogged) {
+            g_overlayWhyLogged = true;
+            Logf("TAKEOVER overlay check: a draw after the display is not a plain quad batch (start %u, %u indices)", start,
+                 count);
+        }
+        return false;
+    }
+    const int k = g_overlayOrd++;
+    if (k >= kOverlays) return false;
+    ID3D11Buffer* vb = nullptr;
+    UINT stride = 0, offset = 0;
+    ctx->IAGetVertexBuffers(0, 1, &vb, &stride, &offset);
+    if (!vb) return false;
+    if (stride != ql.stride && !g_overlayWhyLogged) {
+        g_overlayWhyLogged = true;
+        Logf("TAKEOVER overlay check: a draw after the display has another vertex format (stride %u, display %u)", stride,
+             ql.stride);
+    }
+    if (stride == ql.stride) {
+        ID3D11Buffer*& stage = g_ovStage[g_posFrame][k];
+        if (!stage) {
+            ID3D11Device* dev = nullptr;
+            ctx->GetDevice(&dev);
+            D3D11_BUFFER_DESC bd{};
+            bd.ByteWidth = kOverlayQuads * 4 * 64;
+            bd.Usage = D3D11_USAGE_STAGING;
+            bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (dev) {
+                dev->CreateBuffer(&bd, nullptr, &stage);
+                dev->Release();
+            }
+        }
+        const UINT verts = count / 6 * 4;
+        D3D11_BUFFER_DESC vd{};
+        vb->GetDesc(&vd);
+        const int64_t first = static_cast<int64_t>(offset) + (static_cast<int64_t>(base) + minIdx) * stride;
+        if (stage && first >= 0 && first + static_cast<int64_t>(verts) * stride <= vd.ByteWidth) {
+            D3D11_BOX box{static_cast<UINT>(first), 0, 0, static_cast<UINT>(first) + verts * stride, 1, 1};
+            ctx->CopySubresourceRegion(stage, 0, 0, 0, 0, vb, 0, &box);
+            g_ovPending[g_posFrame][k] = true;
+            g_ovVerts[g_posFrame][k] = verts;
+        }
+    }
+    vb->Release();
+    const OrdPos& o = g_ovPos[k];
+    const int m = 2;
+    const bool inside = o.ok && o.x0 >= g_carplayRect.x0 - m && o.y0 >= g_carplayRect.y0 - m && o.x1 <= g_carplayRect.x1 + m &&
+                        o.y1 <= g_carplayRect.y1 + m && o.x1 > o.x0 && o.y1 > o.y0;
+    if (inside && g_overlaysHidden < 12) {
+        ++g_overlaysHidden;
+        Logf("TAKEOVER hiding the game's own UI on the display: draw %d after it at %d,%d..%d,%d", k, o.x0, o.y0, o.x1, o.y1);
+    }
+    return inside;
+}
+
+// True if this draw shows the screen on a display that keeps the game's picture.
+bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
+    g_isScreenDraw = false;
+    if (!g_takeover.load(std::memory_order_relaxed)) return false;  // (auto mode after the mod loaded)
+    if (ctx != g_screenCtx || g_screenSlots.none()) return false;
+    g_isScreenDraw = true;
+    if (g_drawsReset.exchange(false)) g_draws.clear();
+    ScreenDraw d{};
+    {
+        ID3D11RenderTargetView* rtv = nullptr;
+        ctx->OMGetRenderTargets(1, &rtv, nullptr);
+        if (rtv) {
+            ID3D11Resource* r = nullptr;
+            rtv->GetResource(&r);
+            ID3D11Texture2D* t = nullptr;
+            if (r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&t))) && t) {
+                D3D11_TEXTURE2D_DESC td{};
+                t->GetDesc(&td);
+                d.rtW = static_cast<int>(td.Width);
+                d.rtH = static_cast<int>(td.Height);
+                t->Release();
+            }
+            if (r) r->Release();
+            rtv->Release();
+        }
+        D3D11_VIEWPORT vp{};
+        UINT nvp = 1;
+        ctx->RSGetViewports(&nvp, &vp);
+        if (nvp) {
+            d.x = static_cast<int>(vp.TopLeftX + 0.5f);
+            d.y = static_cast<int>(vp.TopLeftY + 0.5f);
+            d.w = static_cast<int>(vp.Width + 0.5f);
+            d.h = static_cast<int>(vp.Height + 0.5f);
+        }
+        D3D11_RECT sc{};
+        UINT nsc = 1;
+        ctx->RSGetScissorRects(&nsc, &sc);
+        if (nsc) {
+            d.sx = sc.left;
+            d.sy = sc.top;
+            d.sw = sc.right - sc.left;
+            d.sh = sc.bottom - sc.top;
+        }
+    }
+    const int ord = g_frameDraws++;
+    const QuadLayout ql = FitQuadLayout();
+    if (ql.ok) {  // known by position (see above); until its position is in, a draw is left alone and not listed
+        CopyQuadCorners(ctx, ord, start, base, ql);
+        g_posResolved = ord < kOrds && g_ordPos[ord].ok;
+        if (!g_posResolved) return false;
+        if (g_useOrder) {
+            g_useOrder = false;
+            g_draws.clear();
+            Logf("TAKEOVER the displays are now told apart by their position on the dashboard");
+        }
+        d.ord = -1;
+        d.px0 = g_ordPos[ord].x0;
+        d.py0 = g_ordPos[ord].y0;
+        d.px1 = g_ordPos[ord].x1;
+        d.py1 = g_ordPos[ord].y1;
+    } else {
+        g_posResolved = true;
+    }
+    d.ord = ql.ok ? -1 : (g_useOrder ? ord : -1);
+    if (!ql.ok && !g_useOrder && ord == 1 && g_draws.size() == 1 && ++g_framesWithMany >= 30) {
+        g_useOrder = true;  // two draws per frame look the same: tell them apart by their order
+        g_draws.clear();
+        Logf("TAKEOVER the displays share target, viewport and clip rectangle: telling them apart by draw order");
+        d.ord = ord;
+    }
+    auto it = std::find(g_draws.begin(), g_draws.end(), d);
+    if (it != g_draws.end()) g_drawTick[it - g_draws.begin()] = GetTickCount64();
+    if (it == g_draws.end() && g_draws.size() < kMaxDraws) {
+        g_drawTick[g_draws.size()] = GetTickCount64();
+        g_draws.push_back(d);
+        Logf("TAKEOVER display #%zu = %dx%d@%d,%d,%d,%d clip %d,%d,%d,%d order %d at %d,%d..%d,%d (%s)", g_draws.size() - 1,
+             d.rtW, d.rtH, d.x, d.y, d.w, d.h, d.sx, d.sy, d.sw, d.sh, d.ord, d.px0, d.py0, d.px1, d.py1,
+             IsHidden(d) ? "game picture, gps_takeover_hide" : "CarPlay");
+    }
+    // Hidden only once the display is known by its position (see LoadHidden).
+    const bool hidden = ql.ok && d.px1 > d.px0 && !g_hidden.empty() && IsHidden(d);
+    if (!hidden) g_carplayDrawn = true;
+    if (!hidden && ql.ok && d.px1 > d.px0) {  // the CarPlay display: overlays drawn after it inside this rectangle go
+        g_carplayRectOk = true;
+        g_carplayDrawn = true;
+        g_carplayRect = OrdPos{true, d.px0, d.py0, d.px1, d.py1};
+        g_carplayRt = g_curRt;
+        g_overlayOrd = 0;
+    }
+    if (hidden && ql.ok && !g_fitResetDone) {  // the fit may have measured the other display before they were told apart
+        g_fitResetDone = true;
+        FitReset("the displays are told apart now: measure the one that shows CarPlay");
+    }
+    return hidden;
+}
+
+// Bind the game's own views (restore = true) or ours again, only into the slots that still hold the other one.
+void SwapScreenSlots(ID3D11DeviceContext* ctx, bool restore) {
+    ID3D11ShaderResourceView* ours = g_ourSrvAtomic.load(std::memory_order_relaxed);
+    if (!ours) return;
+    for (UINT s = 0; s < 128; ++s) {
+        if (!g_screenSlots.test(s)) continue;
+        ID3D11ShaderResourceView* game = g_screenOrig[s];
+        if (!IsSwapSrv(game)) continue;  // the game let go of that view meanwhile
+        ID3D11ShaderResourceView* cur = nullptr;
+        ctx->PSGetShaderResources(s, 1, &cur);
+        const bool expected = cur == (restore ? ours : game);
+        if (cur) cur->Release();
+        if (expected) g_psSetSrv(ctx, s, 1, restore ? &game : &ours);
+    }
+}
+
+// Page probe (for CarPlay pages without the mod): logs when the game renders its screen texture and when each display
+// draws it, so a press of the Infotainment button can be told apart from looking away from the dashboard.
+void STDMETHODCALLTYPE HookOMSetRT(ID3D11DeviceContext* ctx, UINT n, ID3D11RenderTargetView* const* rtvs,
+                                   ID3D11DepthStencilView* dsv) {
+    ID3D11Texture2D* shown = g_gpsShown;
+    if (!g_off && ctx == g_screenCtx) {
+        g_curRt = nullptr;
+        if (n > 0 && rtvs && rtvs[0]) {
+            ID3D11Resource* r = nullptr;
+            rtvs[0]->GetResource(&r);
+            g_curRt = r;
+            if (r) r->Release();
+        }
+        if (g_curRt && g_curRt == g_carplayRt) g_dashBound = true;
+    }
+    if (!g_off && shown && rtvs) {
+        for (UINT i = 0; i < n && i < 8; ++i) {
+            if (!rtvs[i]) continue;
+            ID3D11Resource* r = nullptr;
+            rtvs[i]->GetResource(&r);
+            const bool hit = r == shown;
+            if (r) r->Release();
+            if (hit) {
+                g_rtTick.store(GetTickCount64(), std::memory_order_relaxed);
+                break;
+            }
+        }
+    }
+    g_omSetRt(ctx, n, rtvs, dsv);
+}
+
+// Infotainment button without the texture changing hands (Scania): the dashboard's render target is still in use but the
+// CarPlay display is not drawn (the game shows its blank page there). Looking away or opening the big map stops the
+// dashboard target as well, so that is not mistaken for a press. Blank -> CarPlay again = next page.
+void PageDetect() {
+    static int state = 0;  // 0 shown, 1 maybe blank, 2 blank
+    static ULONGLONG since = 0;
+    const ULONGLONG now = GetTickCount64();
+    const bool blankNow = g_dashBound && !g_carplayDrawn;
+    if (g_carplayDrawn) {
+        if (state == 2) OnScreenCameBack(since);  // not if the power went off while it was blank
+        if (state != 0) Logf("TAKEOVER page detect: CarPlay display back (was %s)", state == 2 ? "blank" : "briefly gone");
+        state = 0;
+    } else if (blankNow) {
+        if (state == 0) {
+            state = 1;
+            since = now;
+        } else if (state == 1 && now - since > 250) {
+            state = 2;
+            Logf("TAKEOVER page detect: dashboard drawn without the CarPlay display = the game's blank page");
+        }
+    } else if (state == 1) {
+        state = 0;  // nothing drawn at all: looked away / big map
+    }
+}
+
+void PageProbe() {
+    static unsigned last = ~0u;
+    static ULONGLONG since = 0;
+    const ULONGLONG now = GetTickCount64();
+    unsigned state = (now - g_rtTick.load(std::memory_order_relaxed) < 300) ? 1u : 0u;
+    for (size_t i = 0; i < g_draws.size(); ++i) state |= (now - g_drawTick[i] < 300 ? 1u : 0u) << (i + 1);
+    if (state == last) return;
+    char shown[64] = "";
+    for (size_t i = 0; i < g_draws.size(); ++i) {
+        char one[16];
+        snprintf(one, sizeof one, " d%zu=%u", i, (state >> (i + 1)) & 1u);
+        strncat(shown, one, sizeof shown - strlen(shown) - 1);
+    }
+    Logf("TAKEOVER probe: game renders the screen=%u, drawn on:%s (previous state %.1f s)", state & 1u,
+         shown[0] ? shown : " nothing", since ? (now - since) / 1000.0 : 0.0);
+    last = state;
+    since = now;
+}
+
+// Ctrl+Shift+F11: CarPlay on all displays -> only display #0 -> only #1 -> ... -> all.
+void GpsCycleDisplays() {
+    if (g_draws.size() < 2) {
+        Logf("TAKEOVER Ctrl+Shift+F11: only %zu display(s) use this screen, nothing to choose", g_draws.size());
+        return;
+    }
+    // Which one is alone now? -1 = all of them show CarPlay.
+    int alone = -1, shown = 0;
+    for (size_t i = 0; i < g_draws.size(); ++i) {
+        if (!IsHidden(g_draws[i])) {
+            ++shown;
+            alone = static_cast<int>(i);
+        }
+    }
+    if (shown != 1) alone = -1;
+    const int next = alone + 1 >= static_cast<int>(g_draws.size()) ? -1 : alone + 1;
+    for (const ScreenDraw& d : g_draws) g_hidden.erase(std::remove(g_hidden.begin(), g_hidden.end(), d), g_hidden.end());
+    for (int i = 0; next >= 0 && i < static_cast<int>(g_draws.size()); ++i) {
+        if (i != next) g_hidden.push_back(g_draws[static_cast<size_t>(i)]);
+    }
+    SaveHidden();
+    FitReset("Ctrl+Shift+F11: another display shows CarPlay");
+    if (next < 0) Logf("TAKEOVER Ctrl+Shift+F11: CarPlay on all %zu displays", g_draws.size());
+    else Logf("TAKEOVER Ctrl+Shift+F11: CarPlay only on display #%d, the others show the game's picture", next);
+}
+
 HRESULT STDMETHODCALLTYPE HookCreateTexture2D(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC* desc,
                                               const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
     HRESULT hr = g_createTex2D(dev, desc, init, out);
@@ -194,8 +923,119 @@ HRESULT STDMETHODCALLTYPE HookCreateTexture2D(ID3D11Device* dev, const D3D11_TEX
         }
         return hr;
     }
-    if (g_replaceTexture && *out && IsPlaceholder(desc)) OnPlaceholderCreated(dev, *desc, *out, init != nullptr);
+    if (g_replaceTexture && *out && IsPlaceholder(desc)) {
+        if (g_takeover && GetSettings().gpsTakeoverAuto) TakeoverStopForMod();
+        OnPlaceholderCreated(dev, *desc, *out, init != nullptr);
+    }
+    else if (g_replaceTexture && *out && EtaIsPlaceholder(desc)) EtaOnPlaceholderCreated(dev, *desc, *out, g_createTex2D);
+    else if (g_replaceTexture && *out && g_takeover && IsGpsRenderTarget(desc)) OnGpsTargetCreated(*desc, *out);
     return hr;
+}
+
+// ---- GPS takeover pages ----------------------------------------------------------------------------------------------
+std::vector<uint8_t> g_barPixels;  // map page: the now-playing bar, RGBA, rows of the bar rectangle (render thread)
+int g_bar[4] = {0, 0, 0, 0};       // x0 y0 x1 y1 in texture pixels, empty = no bar
+uint64_t g_frameNo = 0;            // counts Present calls
+uint64_t g_compositeFrame = ~0ull; // frame in which the map page was last composed
+std::vector<uint8_t> g_swizzle;    // BGRA -> RGBA conversion buffer
+
+// The renderer draws BGRA; in takeover mode our texture is RGBA (the game's format family).
+void ToRgba(const uint8_t* src, uint8_t* dst, size_t pixels) {
+    for (size_t i = 0; i < pixels; ++i) {
+        dst[4 * i + 0] = src[4 * i + 2];
+        dst[4 * i + 1] = src[4 * i + 1];
+        dst[4 * i + 2] = src[4 * i + 0];
+        dst[4 * i + 3] = src[4 * i + 3];
+    }
+}
+
+void UploadTakeoverFrame(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const FrameView& frame) {
+    if (frame.page == kPageMap) {  // only the bar; the map itself is copied from the game's texture at draw time
+        static int logged = 0;
+        if (logged < 5) {
+            ++logged;
+            Logf("TAKEOVER map page frame: bar %d,%d..%d,%d", frame.barX0, frame.barY0, frame.barX1, frame.barY1);
+        }
+        g_bar[0] = frame.barX0;
+        g_bar[1] = frame.barY0;
+        g_bar[2] = frame.barX1;
+        g_bar[3] = frame.barY1;
+        const int w = g_bar[2] - g_bar[0], h = g_bar[3] - g_bar[1];
+        if (w <= 0 || h <= 0) {
+            g_barPixels.clear();
+            return;
+        }
+        g_barPixels.resize(static_cast<size_t>(w) * h * 4);
+        for (int y = 0; y < h; ++y) {
+            ToRgba(frame.data + static_cast<size_t>(g_bar[1] + y) * frame.pitch + static_cast<size_t>(g_bar[0]) * 4,
+                   &g_barPixels[static_cast<size_t>(y) * w * 4], static_cast<size_t>(w));
+        }
+        return;
+    }
+    g_barPixels.clear();
+    g_swizzle.resize(static_cast<size_t>(frame.width) * frame.height * 4);
+    for (uint32_t y = 0; y < frame.height; ++y) {
+        ToRgba(frame.data + static_cast<size_t>(y) * frame.pitch, &g_swizzle[static_cast<size_t>(y) * frame.width * 4],
+               frame.width);
+    }
+    ctx->UpdateSubresource(tex, 0, nullptr, g_swizzle.data(), frame.width * 4, 0);
+}
+
+// Map page: right before the display draws, our texture becomes the game's map of this frame plus the bar.
+void ComposeMapPage(ID3D11DeviceContext* ctx) {
+    if (g_compositeFrame == g_frameNo) return;
+    g_compositeFrame = g_frameNo;
+    ID3D11Texture2D *ours = nullptr, *game = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        ours = g_ourTex;
+        game = g_gpsShown;
+        if (ours) ours->AddRef();
+        if (game) game->AddRef();
+    }
+    if (ours && game) {
+        D3D11_TEXTURE2D_DESC a{}, b{};
+        ours->GetDesc(&a);
+        game->GetDesc(&b);
+        if (a.Width == b.Width && a.Height == b.Height) {
+            ctx->CopyResource(ours, game);
+            const int w = g_bar[2] - g_bar[0], h = g_bar[3] - g_bar[1];
+            static int logged = 0;
+            if (logged < 3 || (g_frameNo % 900) == 0) {  // a few times, then every ~15 s on the map page
+                ++logged;
+                Logf("TAKEOVER map page: game %ux%u fmt %u -> ours fmt %u, bar %d,%d..%d,%d (%zu bytes)", b.Width, b.Height,
+                     static_cast<unsigned>(b.Format), static_cast<unsigned>(a.Format), g_bar[0], g_bar[1], g_bar[2], g_bar[3],
+                     g_barPixels.size());
+            }
+            if (w > 0 && h > 0 && g_barPixels.size() == static_cast<size_t>(w) * h * 4) {
+                D3D11_BOX box{static_cast<UINT>(g_bar[0]), static_cast<UINT>(g_bar[1]), 0, static_cast<UINT>(g_bar[2]),
+                              static_cast<UINT>(g_bar[3]), 1};
+                ctx->UpdateSubresource(ours, 0, &box, g_barPixels.data(), static_cast<UINT>(w) * 4, 0);
+            }
+        } else {
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                Logf("TAKEOVER map page: our texture %ux%u differs from the game's %ux%u, no map", a.Width, a.Height,
+                     b.Width, b.Height);
+            }
+        }
+    }
+    if (ours) ours->Release();
+    if (game) game->Release();
+}
+
+// The Infotainment button blanked the screen (the game let go of its texture) and brought it back: next page.
+void OnScreenCameBack(ULONGLONG blankSince) {
+    const ULONGLONG off = EtaElectricOffTick();
+    if (off != 0 && off + 1000 >= blankSince) {  // switched off while (or just before) the screen was blank
+        Logf("TAKEOVER the screen came back after the power was off: page stays %d", g_page.load());
+        return;
+    }
+    const int next = (g_page.load() + 1) % kPageCount;
+    g_page = next;
+    static const char* names[kPageCount] = {"map", "music", "trip"};
+    Logf("TAKEOVER Infotainment: page %s", names[next]);
 }
 
 void UploadScreenFrame() {
@@ -219,13 +1059,15 @@ void UploadScreenFrame() {
             }
         }
         ULONGLONG now = GetTickCount64();
-        if (now - g_lastHeartbeat > 5000) {
+        if (now - g_lastHeartbeat > 60000) {
             g_lastHeartbeat = now;
             Logf("SCREEN alive: %llu frames uploaded so far", static_cast<unsigned long long>(g_uploadCount));
         }
     }
 
-    if (g_uploadFrames && dev && !g_removedLogged) {
+    // only while the music page is on screen (bound within the last second): no 2.6 MB uploads for a hidden page
+    const bool pageVisible = GetTickCount64() - g_screenBoundTick.load(std::memory_order_relaxed) < 1000;
+    if (g_uploadFrames && dev && !g_removedLogged && pageVisible) {
         if (tex != g_screenUploadedTo) {
             g_screenUploadedTo = tex;
             g_screenUploaded = 0;
@@ -234,7 +1076,12 @@ void UploadScreenFrame() {
         if (RendererLockFrame(g_screenUploaded, &frame)) {
             ID3D11DeviceContext* ctx = nullptr;
             dev->GetImmediateContext(&ctx);
-            if (ctx) {
+            if (ctx && g_takeover) {
+                UploadTakeoverFrame(ctx, tex, frame);
+                ctx->Release();
+                if (g_uploadCount == 0) Logf("SCREEN first frame uploaded (%ux%u)", frame.width, frame.height);
+                ++g_uploadCount;
+            } else if (ctx) {
                 ctx->UpdateSubresource(tex, 0, nullptr, frame.data, frame.pitch, 0);
                 ctx->Release();
                 if (g_uploadCount == 0) Logf("SCREEN first frame uploaded (%ux%u)", frame.width, frame.height);
@@ -359,22 +1206,27 @@ void STDMETHODCALLTYPE HookPSSetSRV(ID3D11DeviceContext* ctx, UINT start, UINT n
     // Cabin screen: the game binds its view of the placeholder, the shader gets ours.
     ID3D11ShaderResourceView* swapped[128];
     ID3D11ShaderResourceView* const* srvs = srvsIn;
-    if (ID3D11ShaderResourceView* ours = g_ourSrvAtomic.load(std::memory_order_relaxed)) {
+    {
+        // MUSIK picture (our main texture) and ANKUNFT time (eta_screen) are swapped independently.
+        ID3D11ShaderResourceView* ours = g_ourSrvAtomic.load(std::memory_order_relaxed);
         bool any = false;
         bool isScreen[128];
         for (UINT i = 0; i < n; ++i) {
             ID3D11ShaderResourceView* s = srvsIn[i];
-            isScreen[i] = s && IsSwapSrv(s);
-            if (isScreen[i]) {
+            isScreen[i] = ours && s && IsSwapSrv(s);
+            if (isScreen[i]) g_screenBoundTick.store(GetTickCount64(), std::memory_order_relaxed);
+            ID3D11ShaderResourceView* rep = isScreen[i] ? ours : EtaSwapFor(s);
+            if (rep) {
                 if (!any) {
                     memcpy(swapped, srvsIn, n * sizeof(swapped[0]));
                     any = true;
                 }
-                swapped[i] = ours;
+                swapped[i] = rep;
             }
         }
         if (any) srvs = swapped;
-        if (any || TouchHasBindings()) TouchNoteBind(ctx, start, n, isScreen);  // beta: where is the screen bound?
+        if (ours && (any || TouchHasBindings())) TouchNoteBind(ctx, start, n, isScreen);  // beta: where is the screen bound?
+        if (ours && g_gpsShown && (any || g_screenSlots.any())) NoteScreenSlots(ctx, start, n, srvsIn, isScreen);
     }
 
     int mode = g_mode.load(std::memory_order_relaxed);
@@ -420,6 +1272,9 @@ HRESULT STDMETHODCALLTYPE HookCreateSRV(ID3D11Device* dev, ID3D11Resource* res,
     if (SUCCEEDED(hr) && out && *out) {
         // A new view may reuse the address of a released one: forget what we knew about it.
         RemoveSwapSrv(*out);
+        EtaForgetView(*out);
+        if (g_takeover) GpsForgetView(*out);
+        if (EtaIsPlaceholderResource(res)) EtaOnPlaceholderViewCreated(dev, res, *out, desc, g_createSrv);
         {
             std::lock_guard<std::mutex> lock(g_mx);
             g_srvCache.erase(*out);
@@ -430,6 +1285,7 @@ HRESULT STDMETHODCALLTYPE HookCreateSRV(ID3D11Device* dev, ID3D11Resource* res,
             isPlaceholder = res == g_placeholder;
         }
         if (isPlaceholder) OnPlaceholderViewCreated(dev, *out, desc);
+        else if (res && g_takeover) OnGpsViewCreated(dev, res, *out, desc);
     }
     return hr;
 }
@@ -525,7 +1381,34 @@ void OnFrame(IDXGISwapChain* sc) {
 
     if (g_mode.load() == kRecording && GetTickCount64() >= g_recordUntil) FinishRecording();
     UploadScreenFrame();
+    EtaUpload();
     TouchOnPresent(sc);
+
+    if (g_takeover) {  // Ctrl+Shift+F10: CarPlay on the next candidate screen / back to the stock GPS
+        static bool f10 = false;
+        bool now = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
+                   (GetAsyncKeyState(VK_F10) & 0x8000) && ForegroundIsUs();
+        if (now && !f10) GpsCycle();
+        f10 = now;
+        static bool f11 = false;  // Ctrl+Shift+F11: which displays show CarPlay (vehicles with two on one texture)
+        now = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
+              (GetAsyncKeyState(VK_F11) & 0x8000) && ForegroundIsUs();
+        if (now && !f11) GpsCycleDisplays();
+        f11 = now;
+        PageProbe();
+        PageDetect();
+        g_carplayDrawn = false;
+        g_dashBound = false;
+        ++g_frameNo;
+        g_overlayOrd = 0;
+        g_carplayRectOk = false;
+        g_frameDraws = 0;
+        g_posResolved = true;  // draws outside the screen pass are not affected
+        if (g_screenCtx) {
+            const QuadLayout ql = FitQuadLayout();
+            if (ql.ok) ReadQuadCorners(g_screenCtx, ql);
+        }
+    }
 
     if (!GetSettings().textureFinder) return;  // developer tool, off unless [debug] texture_finder=1
     bool chord = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) && ForegroundIsUs();
@@ -554,8 +1437,23 @@ DrawIndexedInstancedFn g_drawIndexedInstanced;
 
 // The display mesh is read once per screen (shape for the fit), and replayed for the mouse / orientation scan.
 void STDMETHODCALLTYPE HookDrawIndexed(ID3D11DeviceContext* ctx, UINT count, UINT start, INT base) {
+    if (!g_off && ScreenDrawHidden(ctx, start, base)) {  // a display that keeps the game's picture
+        SwapScreenSlots(ctx, true);
+        g_drawIndexed(ctx, count, start, base);
+        SwapScreenSlots(ctx, false);
+        return;
+    }
+    if (!g_off && g_takeover) {
+        if (g_isScreenDraw) {
+            if (g_page.load(std::memory_order_relaxed) == kPageMap) ComposeMapPage(ctx);
+        } else if (OverlayHidden(ctx, count, start, base)) {
+            return;  // the game's own UI on top of the music / trip page
+        }
+    }
     if (!g_off) {
-        if (TouchHasBindings() && FitNeedsGeometry() && TouchScreenBound(ctx)) FitCaptureGeometry(ctx, count, start, base);
+        if (TouchHasBindings() && FitNeedsGeometry() && g_posResolved && TouchScreenBound(ctx)) {
+            FitCaptureGeometry(ctx, count, start, base);
+        }
         if (TouchNeedsReplay(ctx)) TouchReplay(ctx, [&] { g_drawIndexed(ctx, count, start, base); });
     }
     g_drawIndexed(ctx, count, start, base);
@@ -563,8 +1461,23 @@ void STDMETHODCALLTYPE HookDrawIndexed(ID3D11DeviceContext* ctx, UINT count, UIN
 
 void STDMETHODCALLTYPE HookDrawIndexedInstanced(ID3D11DeviceContext* ctx, UINT count, UINT instances, UINT start, INT base,
                                                 UINT startInstance) {
+    if (!g_off && ScreenDrawHidden(ctx, start, base)) {
+        SwapScreenSlots(ctx, true);
+        g_drawIndexedInstanced(ctx, count, instances, start, base, startInstance);
+        SwapScreenSlots(ctx, false);
+        return;
+    }
+    if (!g_off && g_takeover) {
+        if (g_isScreenDraw) {
+            if (g_page.load(std::memory_order_relaxed) == kPageMap) ComposeMapPage(ctx);
+        } else if (OverlayHidden(ctx, count, start, base)) {
+            return;
+        }
+    }
     if (!g_off) {
-        if (TouchHasBindings() && FitNeedsGeometry() && TouchScreenBound(ctx)) FitCaptureGeometry(ctx, count, start, base);
+        if (TouchHasBindings() && FitNeedsGeometry() && g_posResolved && TouchScreenBound(ctx)) {
+            FitCaptureGeometry(ctx, count, start, base);
+        }
         if (TouchNeedsReplay(ctx)) {
             TouchReplay(ctx, [&] { g_drawIndexedInstanced(ctx, count, instances, start, base, startInstance); });
         }
@@ -598,10 +1511,15 @@ LRESULT CALLBACK DummyWndProc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWi
 bool D3D11HooksInstall(bool replaceTexture, bool uploadFrames, bool touch) {
     g_replaceTexture = replaceTexture;
     g_uploadFrames = uploadFrames;
+    g_gpsSkip = std::max(0, GetSettings().gpsTakeoverPick);
+    g_takeover = GetSettings().gpsTakeover;
+    LoadHidden();
+    g_gpsOff = GetSettings().gpsTakeoverPick < 0;
+    if (GetSettings().gpsTakeover) Logf("TAKEOVER on: CarPlay replaces the game's cab screen (start with candidate %d)", GetSettings().gpsTakeoverPick);
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = DummyWndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"EtsNowPlayingDummy";
+    wc.lpszClassName = L"CoachNowPlayingDummy";
     RegisterClassExW(&wc);
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPED, 0, 0, 16, 16, nullptr, nullptr,
                                 wc.hInstance, nullptr);
@@ -634,6 +1552,7 @@ bool D3D11HooksInstall(bool replaceTexture, bool uploadFrames, bool touch) {
     void* createTex2D = vt(dev)[5];
     void* createSrv = vt(dev)[7];
     void* psSetSrv = vt(ctx)[8];
+    void* omSetRt = vt(ctx)[33];
     void* drawIndexed = vt(ctx)[12];
     void* drawIndexedInstanced = vt(ctx)[20];
     void* createInputLayout = vt(dev)[11];
@@ -667,7 +1586,10 @@ bool D3D11HooksInstall(bool replaceTexture, bool uploadFrames, bool touch) {
          reinterpret_cast<void**>(&g_createSrv));
     hook("PSSetShaderResources", psSetSrv, reinterpret_cast<void*>(&HookPSSetSRV),
          reinterpret_cast<void**>(&g_psSetSrv));
-    if (touch || FitEnabled()) {  // draw hooks cost a little on every draw call, so only when they are needed
+    if (GetSettings().gpsTakeover) {
+        hook("OMSetRenderTargets", omSetRt, reinterpret_cast<void*>(&HookOMSetRT), reinterpret_cast<void**>(&g_omSetRt));
+    }
+    if (touch || FitEnabled() || GetSettings().gpsTakeover) {  // draw hooks cost a little on every draw call, so only when they are needed
         hook("DrawIndexed", drawIndexed, reinterpret_cast<void*>(&HookDrawIndexed), reinterpret_cast<void**>(&g_drawIndexed));
         hook("DrawIndexedInstanced", drawIndexedInstanced, reinterpret_cast<void*>(&HookDrawIndexedInstanced),
              reinterpret_cast<void**>(&g_drawIndexedInstanced));
@@ -692,4 +1614,16 @@ void D3D11HooksDisable() {
     g_mode = kIdle;
 }
 
+}  // namespace ep
+
+namespace ep {
+bool TakeoverFlip() { return g_takeoverFlip.load(std::memory_order_relaxed); }
+}  // namespace ep
+
+namespace ep {
+int TakeoverPage() { return g_page.load(std::memory_order_relaxed); }
+}  // namespace ep
+
+namespace ep {
+bool TakeoverActive() { return g_takeover.load(std::memory_order_relaxed); }
 }  // namespace ep

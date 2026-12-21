@@ -3,12 +3,12 @@
 
 namespace ep {
 
-// Size of the placeholder texture. The D3D11 hook recognises the screen by this unusual size.
-constexpr UINT kPlaceholderWidth = 64;
-constexpr UINT kPlaceholderHeight = 2048;
+// Size of the placeholder texture shipped by the "CarPlay-Style Infotainment for Coaches" mod
+// (/material/ui/cpc_np/np.dds). The D3D11 hook recognises the MUSIK page by this unusual size.
+constexpr UINT kPlaceholderWidth = 60;
+constexpr UINT kPlaceholderHeight = 1996;
 
-// Writes gps.tobj / gps.dds into `dir` if they are missing. The game reads them through
-// "/home/<folder>/gps.tobj" because its documents folder is mounted at /home.
+// Not used by CoachNowPlaying (the mod ships the placeholder), kept for the original EtsNowPlaying code path.
 bool EnsureScreenAssets(const std::wstring& dir);
 
 }  // namespace ep

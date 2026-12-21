@@ -51,7 +51,7 @@ bool EnsureScreenAssets(const std::wstring& dir) {
                                          0,    0,    0,    0,    1, 0, 0, 0, 2, 0, 3, 3, 2, 0, 2, 2,
                                          0,    1,    0,    0,    0, 1, 1, 0};
     // Must be exactly as long as the game's own path ("/vehicle/truck/share/gps.tobj") or shorter.
-    const char ddsPath[] = "/home/EtsNowPlaying/gps.dds";
+    const char ddsPath[] = "/home/CoachNowPlaying/gps.dds";
     std::vector<uint8_t> tobj(sizeof(header) + 8 + sizeof(ddsPath) - 1);
     memcpy(&tobj[0], header, sizeof(header));
     uint64_t len = sizeof(ddsPath) - 1;

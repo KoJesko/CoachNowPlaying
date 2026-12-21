@@ -1,188 +1,122 @@
-<h1 align="center">EtsNowPlaying</h1>
+# CoachNowPlaying
 
-<p align="center">
-  <strong>See what you are listening to on your truck's GPS screen.</strong><br>
-  For Euro Truck Simulator 2 and American Truck Simulator: in-game radio and Spotify, right in the cabin.
-</p>
+> **🐧 Linux (Proton):** this fork's `linux` branch adds a Linux build. The music page shows whatever your system plays, including song + station on [ETS2/ATS Local Radio](https://github.com/Koenvh1/ets2-local-radio) ([Linux port](https://github.com/KoJesko/ets2-local-radio)), with songs identified by Shazam when the station doesn't send them. See **[linux/README.md](linux/README.md)**.
 
-<p align="center">
-  <a href="https://github.com/jxhnch/EtsNowPlaying/releases/latest"><img src="https://img.shields.io/github/v/release/jxhnch/EtsNowPlaying?style=flat-square&label=release&color=c9484f" alt="Latest release"></a>
-  <a href="https://github.com/jxhnch/EtsNowPlaying/releases"><img src="https://img.shields.io/github/downloads/jxhnch/EtsNowPlaying/total?style=flat-square&label=downloads&color=c9484f" alt="Total downloads"></a>
-  <img src="https://img.shields.io/badge/games-ETS2%20%7C%20ATS-1a2133?style=flat-square" alt="Games: ETS2 and ATS">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1a2133?style=flat-square" alt="License: MIT"></a>
-</p>
+Optional ETS2 plugin for the Steam Workshop mod **"CarPlay-Style Infotainment for Coaches"** (Coaches DLC).
+*English below · Deutsch weiter unten*
 
-<p align="center">
-  <a href="https://github.com/jxhnch/EtsNowPlaying/releases/latest/download/EtsNowPlaying.dll"><img src="https://img.shields.io/badge/Download-EtsNowPlaying.dll-c9484f?style=for-the-badge" alt="Download EtsNowPlaying.dll"></a>
-</p>
+## What it adds
+- **Music page** and **"now playing" bar** on the map page for the in-game radio (song, artist, cover, station logo).
+  The bar only shows while the radio plays.
+- **Arrival time as a real clock time** – the game's own field shows the remaining travel time ("25:08");
+  the plugin shows e.g. `22:52 +1` (tomorrow). On bus lines this is the arrival at the final stop.
+- **Next stop** (bus lines, CarPlay mod 0.8.2+): a second chip under the arrival time with the name of the next stop and
+  the arrival time there. The game's navigation leads to the final stop, so this time is estimated from the timetable.
+- **Speed limit digits** on the sign, read from the telemetry.
+- **Passenger TV** (MAN Lion's Coach): destination, arrival time, remaining distance, clock, progress bar and
+  "Next stop" shortly before arrival, on the TV at the front ceiling - in the language of the game with English
+  below (40 languages).
+- **Announcements** in coaches: about 5 minutes before **every stop of a bus line** (and before the destination) a
+  soft chime and a natural voice announce the stop by name in the **language of the game** ("… our next stop:
+  Tekirdağ", "Ladies and gentlemen, we will arrive in Istanbul …"), sounding like
+  the driver at the microphone. Uses [Piper](https://github.com/rhasspy/piper) (offline) with one voice per language:
+  bg, ca, cs, da, de, el, en (UK/US), es (ES/Latin America), et, eu, fi, fr, hu, it, ka, ko, lv, nl (NL/BE), no, pl,
+  pt (PT/BR), ro, ru, sk, sl, sr, sv, tr, uk, vi, zh. For Galician, Croatian, Japanese, Lithuanian and Macedonian the
+  Windows voice of that language is used if installed, else English.
+  Optionally in the **language of the country** the bus drives to, or **two languages** (local + yours, like real
+  coaches: "Nächster Halt: München … Next stop: Munich"), each naming the city the way that language does.
+- **Local city names** on the passenger TV and the CarPlay screen when the game's option to translate city names is
+  off (the game's telemetry always sends translated names).
+- **Start-up animation** on the CarPlay screen (mod 0.7.0 or newer): when the bus is switched on (not when the
+  screen comes back from the black OFF page), four dots circle and merge into the ROADWORKS logo before the page shows.
+- **Number plate on the rear luggage box** (mod "Rear Luggage Box for MAN Lion's Coach"): the game only shows the plate
+  on the bus itself (hidden behind the box), so the plugin draws the bus's plate onto the box – text and country from
+  the telemetry (EU band with stars and country code, yellow for UK).
 
-> [!NOTE]
-> **🐧 Linux (Proton):** this fork's `linux` branch adds a Linux build. The player page shows whatever your system plays (Spotify, a browser tab, [ETS2/ATS Local Radio](https://github.com/KoJesko/ets2-local-radio)). See **[linux/README.md](linux/README.md)**.
+The mods work without the plugin; these extras need it.
 
-<p align="center">
-  <b>English</b> · <a href="README.de.md">Deutsch</a>
-</p>
+## Download & install
+1. Download **`CoachNowPlaying_v*.zip`** from [Releases](../../releases).
+2. Close the game.
+3. Copy `CoachNowPlaying.dll` **and the folder `CoachNowPlaying_piper`** to
+   `...\Steam\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\` (create the `plugins` folder if it does not
+   exist). The folder is only needed for the voice announcements; it contains the German and British English voice.
+4. Other languages: download **`CoachNowPlaying_voice_<language>.zip`** (e.g. `..._voice_fr_FR.zip`, about 56 MB each)
+   for the language you play in and extract it into the same `plugins` folder (it adds a file to
+   `CoachNowPlaying_piper\voice`). Without it the announcement uses the Windows voice of that language, else English.
+5. Start the game and confirm the message about plugins / advanced SDK features.
 
-<p align="center">
-  <a href="docs/images/radio.png"><img src="docs/images/radio.png" alt="In-game radio with song cover on the truck display" width="49%"></a>
-  <a href="docs/images/spotify.png"><img src="docs/images/spotify.png" alt="Spotify with controls on the truck display" width="49%"></a>
-</p>
-
-<p align="center">
-  <a href="#features">Features</a> ·
-  <a href="#install">Install</a> ·
-  <a href="#controls">Controls</a> ·
-  <a href="#settings">Settings</a> ·
-  <a href="#something-wrong">Help</a> ·
-  <a href="#privacy-policy--terms-of-use">Privacy</a>
-</p>
-
-## Features
-
-| | |
-|---|---|
-| **Radio** | Station, song and artist from the game's radio, with the song cover, the station logo or your own picture |
-| **Spotify and other players** | Cover, title, artist, album, progress bar and play/pause. The player can stay in the background |
-| **Switches by itself** | Radio on shows the radio, radio off shows your music player |
-| **Click to control** | Previous, play/pause, next and seeking, with the mouse, right on the screen |
-| **Fits every cabin** | The picture adapts to each vehicle's display, no setup per truck |
-| **One file** | Nothing else to install. Works with TruckersMP |
-
-## Install
-
-1. Close the game.
-2. [Download **`EtsNowPlaying.dll`**](https://github.com/jxhnch/EtsNowPlaying/releases/latest/download/EtsNowPlaying.dll) (all versions are on the [Releases](https://github.com/jxhnch/EtsNowPlaying/releases) page).
-3. Put it into the game's `plugins` folder. Create the folder if it does not exist. For ETS2:
-
-   ```text
-   ...\Steam\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\
-   ```
-
-   For ATS, use the same `bin\win_x64\plugins\` folder inside `American Truck Simulator`.
-
-4. Start the game, load your profile and sit in the cabin. The new screen replaces the GPS display.
-
-> [!TIP]
-> Still seeing the normal GPS? Restart the game once. The plugin sets itself up on the first start.
-
-> [!IMPORTANT]
-> Remove other plugins that change the GPS screen first. They would get in each other's way.
+Do not use it together with EtsNowPlaying.
 
 ## Controls
+- Pages: the **"Infotainment Display Mode"** key.
+- Radio: the game's own radio keys.
+- Cabin screens cannot be clicked.
 
-| You want | Do this |
-|---|---|
-| **Spotify** | Just play something |
-| **Another player** | Change [`app_filter`](#settings) |
-| **Radio** | Switch on the radio in the game |
-| **Previous, play/pause, next** | Click ⏮ ⏯ ⏭ on the truck screen |
-| **Rewind or fast-forward** (Spotify) | Click or drag on the progress bar |
+## Settings & privacy
+`Documents\Euro Truck Simulator 2\CoachNowPlaying\CoachNowPlaying.ini` is created on the first start; the log is
+`diag.log` in the same folder. With `[radio] cover_lookup=1` (default) the current radio song title and station name are
+sent to iTunes Search, Deezer and radio-browser.info to find covers / logos. Set `cover_lookup=0` to switch this off.
+No accounts, no tracking.
 
-To click, the mouse pointer has to be visible in the cabin (don't hold the right mouse button).
+Announcements: section `[announce]` – `enabled` (1/0), `minutes` (real minutes before arrival, default 5), `volume`
+(0..200, default 100; above 100 louder with a soft limiter), `language` (`auto` = language of the game; or codes such as `fr`, `pt_br`; several with commas,
+e.g. `auto,en` = first in the game's language, then in English; `local` = the language of the country of the next stop
+or destination; `dual` = `local,auto`: in the local language, then in the game's, once where both are the same). Each
+announcement names the city in its own language ("München" in German, "Munich" in English), from the game's own city
+names. Countries whose language has no announcement text (Iceland, Albania, Kosovo) and cities of map mods are
+announced in the game's language only. Only the voices in `CoachNowPlaying_piper\voice` are
+needed for the languages you use - the others can be deleted (about 60 MB each). The sound plays through Windows, not
+through the game's volume settings.
 
-Apple Music, Deezer, Tidal and Amazon Music are shown with their own names. Players are read through the Windows media controls.
+**Convoy:** if joining a Convoy session fails with "DLCs do not match", set `[radio] stream_titles=0` in the INI.
+The radio info (music page, now playing bar) is then off; arrival time and speed limit keep working.
 
-Song titles for radio come from the stream itself. A few stations send no titles and only show their name, see [extra song sources](#extra-song-sources).
+## How it works
+Unlike EtsNowPlaying it does **not patch game code**. The mod ships transparent placeholder textures with unusual sizes
+(`/material/ui/cpc_np/*.dds`); a Direct3D 11 hook recognises them and shows the plugin's own textures in their place.
+Telemetry comes from the official SCS SDK. A game update therefore rarely breaks it.
 
-## Settings
+## Build
+`build.bat` – needs Visual Studio or the Build Tools with the "Desktop development with C++" workload.
 
-The file is created on the first start (for ATS in the `American Truck Simulator` folder):
+## Credits & license
+Based on [EtsNowPlaying](https://github.com/jxhnch/EtsNowPlaying) by jxhnch, MIT License (see `LICENSE`).
+Includes MinHook and the SCS SDK headers, see `THIRD_PARTY_NOTICES.md`. The release ZIP also contains Piper (MIT),
+ONNX Runtime (MIT), eSpeak NG (GPL-3.0) and the Piper voices (licenses per voice), see `THIRD_PARTY_NOTICES.md`.
+Not affiliated with SCS Software, Apple, Deezer or TruckersMP. Use at your own risk.
 
-```text
-Documents\Euro Truck Simulator 2\EtsNowPlaying\EtsNowPlaying.ini
-```
+---
 
-| Setting | Default | What it does |
-|---|---|---|
-| `[screen] auto_fit` | `1` | Fit the picture to each vehicle's display. `0` = off |
-| `[screen] flip_vertical` | `1` | Set `0` if the picture is upside down (only used when `auto_fit=0`) |
-| `[media] app_filter` | `spotify` | Only show this app (part of its name). Empty = any media player |
-| `[radio] cover_lookup` | `1` | Look up song covers and station logos online. `0` = off |
-| `[radio] cover_mode` | `cover` | `cover` = song covers, or the station logo when none is found. `logo` = always the station logo |
-| `[radio] extra_sources` | `1` | Use the optional file `EtsNowPlaying.sources.ini`. `0` = never |
-| `[touch] enabled` | `1` | Mouse buttons on the screen. `0` = off |
+## Deutsch
 
-## Covers, logos and your own pictures
+Optionales Plugin für die Workshop-Mod **„CarPlay-Style Infotainment for Coaches“**.
 
-For radio, the plugin shows the first of these it has:
+**Installation:** Spiel schließen → `CoachNowPlaying.dll` aus der ZIP unter [Releases](../../releases) nach
+`...\Euro Truck Simulator 2\bin\win_x64\plugins\` kopieren, dazu den Ordner `CoachNowPlaying_piper` (Stimmen für die
+Ansagen, Deutsch und Englisch). Für andere Sprachen zusätzlich `CoachNowPlaying_voice_<Sprache>.zip` in denselben
+`plugins`-Ordner entpacken → beim nächsten Start die Plugin-Meldung bestätigen.
 
-1. The song's **cover**, found online by artist and title. Short titles must match exactly, so unrelated covers are rare. Skipped with `cover_mode=logo`.
-2. The station's **logo** from radio-browser.info.
-3. The station's **initials**.
+**Bringt:** Musik-Seite und „Läuft gerade“-Leiste fürs Ingame-Radio (nur sichtbar, wenn das Radio läuft), echte Ankunftsuhrzeit statt Restzeit,
+Tempolimit-Zahl im Schild, Live-Fahrgastanzeige auf dem Fernseher im MAN Lion's Coach (Ziel, Ankunft, Fortschritt,
+„Nächster Halt“) eine zweite Ankunftskarte „Nächster Halt“ bei Bus-Linien (ab Mod 0.8.2) und eine Ansage etwa 5 Minuten vor jeder
+Haltestelle und dem Ziel mit Ortsnamen, Gong und natürlicher Stimme in der Sprache des Spiels
+(Piper, offline, 34 Sprachen). Einstellungen unter `[announce]` in der INI (an/aus, Minuten, Lautstärke, `language` –
+z. B. `auto,en` für erst Spielsprache, dann Englisch; `local` = Sprache des Landes der nächsten Haltestelle; `dual` =
+`local,auto`, also wie in echten Reisebussen erst in der Landessprache, dann in der Spielsprache, jeweils mit dem Ortsnamen
+dieser Sprache: „München“ / „Munich“). Ist im Spiel „Städtenamen übersetzen“ aus, zeigen Fernseher und CarPlay die
+Ortsnamen in der Landessprache. Dazu eine Startanimation auf dem
+CarPlay-Bildschirm (ab Mod 0.7.0), wenn der Bus eingeschaltet wird (nicht mehr, wenn das Display von der schwarzen Seite wieder
+angeht). Mit der Mod „Rear Luggage Box for MAN Lion's Coach“ zeichnet das Plugin außerdem das Kennzeichen des Busses auf
+die Heckbox (das Spiel zeigt es nur am Bus selbst).
 
-**Your own picture** for a station without a logo, or with a wrong one: name the file like the station, for example `Real Hardstyle.png`, and put it here:
+**Steuerung:** Seiten mit „Infotainment Display Mode“, Radio mit den Radio-Tasten des Spiels.
 
-```text
-Documents\Euro Truck Simulator 2\EtsNowPlaying\logos\custom\
-```
+**Convoy:** Kommt beim Beitreten „DLCs stimmen nicht überein“, in der INI `[radio] stream_titles=0` setzen. Dann fehlen
+nur die Radio-Infos.
 
-- The name is the station name from your `live_streams.sii`. Upper and lower case do not matter.
-- PNG, JPG, WEBP, GIF, BMP and ICO work.
-- Your picture replaces the online logo. It is read from your PC only and also works with `cover_lookup=0`.
-- Restart the game after adding a file. The plugin creates the folder, with a short note, on the first start.
+**Datenschutz:** Für Cover und Senderlogos werden Songtitel und Sendername an iTunes, Deezer und radio-browser.info
+geschickt. Abschalten: `cover_lookup=0` in `Dokumente\Euro Truck Simulator 2\CoachNowPlaying\CoachNowPlaying.ini`.
 
-## Extra song sources
-
-*Optional.* Some stations only send the name of a **show** in their stream, not the song (Real Hardstyle Radio does this during its shows). If such a station also offers the current song on a web address, you can add it to `EtsNowPlaying.sources.ini`, next to the settings file.
-
-<details>
-<summary><b>How to add a source</b></summary>
-<br>
-
-The plugin creates the file on the first start, with one entry for Real Hardstyle Radio. For every entry you say how to recognise the station (`match`), where to ask (`url`) and where the song is inside the answer (`title`, optionally `artist`):
-
-```ini
-[Real Hardstyle]
-enabled=1
-match=realhardstyle|real hardstyle
-url=https://api.realhardstyle.com/get/nowplaying
-title=response.activeSession.rawTitle
-interval=10
-```
-
-The address is only asked while the station is playing (every 10 seconds by default). If it gives no song or cannot be reached, the title from the stream is shown as usual. If the stream already carries the song, its artist is kept.
-
-Set `enabled=0` to switch off one entry, or `extra_sources=0` in the settings file to switch off all of them.
-
-**Real Hardstyle does not play at all?** The game cannot follow the https redirect of `https://stream.realhardstyle.nl/`. Use this address in `live_streams.sii` instead:
-
-```text
-http://server-23.stream-server.nl:8326/
-```
-
-</details>
-
-## Something wrong?
-
-Please [open an issue](https://github.com/jxhnch/EtsNowPlaying/issues) and attach the log file:
-
-```text
-Documents\Euro Truck Simulator 2\EtsNowPlaying\diag.log
-```
-
-**After a game update:** a new game version can move something the plugin relies on. The plugin then leaves (or puts back) the normal GPS and tells you in a small window ("does not support this game version yet", once per game version). Check the [Releases](https://github.com/jxhnch/EtsNowPlaying/releases) page for an update. If there is none yet, open an issue with the log.
-
-## Build it yourself
-
-You need the Visual Studio 2022 Build Tools (C++). Run `build.bat`. The plugin is then in `build\EtsNowPlaying.dll`.
-
-Included are [MinHook](https://github.com/TsudaKageyu/minhook) and the SCS SDK headers, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Privacy Policy & Terms of Use
-
-**Privacy.** EtsNowPlaying has no accounts, no analytics and no telemetry of its own. It reads what is playing from the game's radio stream and the Windows media controls on your PC. For covers, logos and extra song sources it makes these web requests:
-
-| Purpose | Sent to | What is sent | Switch off |
-|---|---|---|---|
-| Radio song cover | iTunes Search (Apple) and Deezer | Artist and song title | `cover_lookup=0` or `cover_mode=logo` |
-| Station logo | radio-browser.info | Station name, stream address and, if your station list has a two-letter code for it, that code | `cover_lookup=0` |
-| Image download | The server hosting the image. For logos, this is the address listed by radio-browser.info | A request for the image | `cover_lookup=0` |
-| Extra song source, only while that station plays (every few seconds) | The address in `EtsNowPlaying.sources.ini` (one for Real Hardstyle Radio is included and enabled) | A request without data about you | `extra_sources=0`, or `enabled=0` for the entry |
-
-As with any web request, each of these servers sees your IP address. No personal data, game data or Spotify data is sent.
-
-**To switch off all of these online requests, set both `cover_lookup=0` and `extra_sources=0`.** Your own pictures in `logos\custom` never leave your PC. Logos are cached in `Documents\Euro Truck Simulator 2\EtsNowPlaying\logos`, and `diag.log` stays on your PC unless you send it yourself.
-
-**Terms.** Free software under the [MIT License](LICENSE), provided "as is" without warranty. The plugin changes game code in memory: use it at your own risk and follow the rules of the servers you play on (e.g. TruckersMP). Covers and logos belong to their rights holders and are only displayed, not stored beyond the logo cache; the terms of iTunes, Deezer and radio-browser.info apply to their data. Not affiliated with SCS Software, TruckersMP, Spotify, Apple, Deezer, Tidal or Amazon.
-
-[MIT License](LICENSE)
+# Think before you mod:
+I can answer any question you may have about the workings of the code, why it was coded the way it was, and why it needs to run the way it does. This includes longevity concerns. You may ask in the issues section of GitHub. I am open to constructive criticism and forks (according to license). Bring it on!

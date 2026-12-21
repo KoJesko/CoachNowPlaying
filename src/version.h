@@ -1,3 +1,4 @@
-#pragma once
+﻿#pragma once
 
-#define ETSNP_VERSION "1.1.5"
+// CoachNowPlaying version (based on EtsNowPlaying 1.1.4 by jxhnch)
+#define ETSNP_VERSION "0.9.0"
