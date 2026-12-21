@@ -1538,8 +1538,83 @@ bool D3D11HooksInstall(bool replaceTexture, bool uploadFrames, bool touch) {
     ID3D11Device* dev = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
     D3D_FEATURE_LEVEL fl{};
+    // Only the objects' method tables are needed. Some setups refuse the old blit-model swap chain on a hidden window
+    // (seen with a wrapped Proton: E_FAIL, no screen features for the session), so other ways are tried too.
     HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
                                                D3D11_SDK_VERSION, &sd, &sc, &dev, &fl, &ctx);
+    if (FAILED(hr)) {
+        Logf("D3D11 dummy device (blit model) failed: 0x%08lx, trying the flip model", static_cast<unsigned long>(hr));
+        DXGI_SWAP_CHAIN_DESC fd = sd;
+        fd.BufferCount = 2;
+        fd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        fd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
+                                           &fd, &sc, &dev, &fl, &ctx);
+        if (FAILED(hr)) {
+            Logf("D3D11 dummy device (flip model) failed: 0x%08lx, trying device and factory apart",
+                 static_cast<unsigned long>(hr));
+            hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, &fl,
+                                   &ctx);
+            if (SUCCEEDED(hr)) {
+                IDXGIFactory1* factory = nullptr;
+                hr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory));
+                if (SUCCEEDED(hr)) {
+                    hr = factory->CreateSwapChain(dev, &fd, &sc);
+                    if (FAILED(hr)) hr = factory->CreateSwapChain(dev, &sd, &sc);
+                    factory->Release();
+                }
+                if (FAILED(hr)) {
+                    if (ctx) ctx->Release();
+                    if (dev) dev->Release();
+                    ctx = nullptr;
+                    dev = nullptr;
+                }
+            }
+        }
+        if (FAILED(hr)) {
+            // Last way: ask DXGI for its adapters (logged, to see what the process offers) and use the first one.
+            IDXGIFactory1* factory = nullptr;
+            HRESULT fh = CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory));
+            Logf("D3D11 dummy device: CreateDXGIFactory1 = 0x%08lx", static_cast<unsigned long>(fh));
+            IDXGIAdapter1* first = nullptr;
+            for (UINT i = 0; factory && i < 8; ++i) {
+                IDXGIAdapter1* a = nullptr;
+                HRESULT ah = factory->EnumAdapters1(i, &a);
+                if (FAILED(ah)) {
+                    if (i == 0) Logf("D3D11 dummy device: no adapter (0x%08lx)", static_cast<unsigned long>(ah));
+                    break;
+                }
+                DXGI_ADAPTER_DESC1 ad{};
+                a->GetDesc1(&ad);
+                Logf("D3D11 dummy device: adapter %u '%ls' vendor %04x flags %u", i, ad.Description, ad.VendorId, ad.Flags);
+                if (!first) first = a;
+                else a->Release();
+            }
+            if (first) {
+                hr = D3D11CreateDevice(first, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, &fl,
+                                       &ctx);
+                Logf("D3D11 dummy device on adapter 0: 0x%08lx", static_cast<unsigned long>(hr));
+                if (SUCCEEDED(hr)) {
+                    DXGI_SWAP_CHAIN_DESC fd = sd;
+                    fd.BufferCount = 2;
+                    fd.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                    fd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+                    hr = factory->CreateSwapChain(dev, &fd, &sc);
+                    if (FAILED(hr)) hr = factory->CreateSwapChain(dev, &sd, &sc);
+                    Logf("D3D11 dummy swap chain on adapter 0: 0x%08lx", static_cast<unsigned long>(hr));
+                    if (FAILED(hr)) {
+                        ctx->Release();
+                        dev->Release();
+                        ctx = nullptr;
+                        dev = nullptr;
+                    }
+                }
+                first->Release();
+            }
+            if (factory) factory->Release();
+        }
+        if (SUCCEEDED(hr)) Logf("D3D11 dummy device: created the second way");
+    }
     if (FAILED(hr)) {
         Logf("D3D11 dummy device failed: 0x%08lx", static_cast<unsigned long>(hr));
         if (hwnd) DestroyWindow(hwnd);
