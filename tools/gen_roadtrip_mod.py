@@ -299,11 +299,25 @@ def build(game_dir, log=print):
     return files
 
 
+def zip_entry(name, is_dir):
+    """An entry like the ones Windows tools write and the game reads: MS-DOS origin and attributes, stored. The game's
+    zip reader refused Python's default Unix-style entries at the archive root ("Failed to process incompatible zip
+    entry: manifest.sii"), so every entry looks like those of working zip mods, folders included."""
+    zi = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+    zi.create_system = 0                      # MS-DOS / Windows
+    zi.external_attr = 0x10 if is_dir else 0x20  # FILE_ATTRIBUTE_DIRECTORY / FILE_ATTRIBUTE_ARCHIVE
+    zi.compress_type = zipfile.ZIP_STORED
+    return zi
+
+
 def write_scs(files, out):
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    dirs = sorted({"/".join(n.split("/")[:i]) + "/" for n in files for i in range(1, n.count("/") + 1)})
+    with zipfile.ZipFile(buf, "w") as z:
+        for d in dirs:
+            z.writestr(zip_entry(d, True), b"")
         for name in sorted(files):
-            z.writestr(name, files[name])
+            z.writestr(zip_entry(name, False), files[name])
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     tmp = out + ".tmp"
     with open(tmp, "wb") as f:

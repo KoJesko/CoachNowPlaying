@@ -242,6 +242,7 @@ void OnScreenCameBack(ULONGLONG oldPairTick);
 std::atomic<bool> g_takeoverFlip{false};  // shown texture is the second of its pair (a flipped copy of the first)  // a new screen texture: the displays drawn from it are found again
 ID3D11Texture2D* g_gpsShown = nullptr;  // candidate showing our picture, nullptr = none
 bool g_gpsOff = false;                 // switched off with Ctrl+Shift+F10: the stock screen stays until switched on
+bool g_gpsManual = false;              // picked with Ctrl+Shift+F10 for the current pair: no automatic move
 int g_gpsSkip = 0;                     // [screen] gps_takeover_pick: skip this many first candidates at the start
 int g_gpsLogged = 0;
 
@@ -294,7 +295,7 @@ void GpsSelect(ID3D11Texture2D* tex, const char* why) {
 }
 
 void OnGpsTargetCreated(const D3D11_TEXTURE2D_DESC& d, ID3D11Texture2D* tex) {
-    bool select = false, lostShown = false;
+    bool select = false, lostShown = false, secondHalf = false;
     size_t index = 0;
     {
         std::lock_guard<std::mutex> lock(g_screenMx);
@@ -315,11 +316,21 @@ void OnGpsTargetCreated(const D3D11_TEXTURE2D_DESC& d, ID3D11Texture2D* tex) {
         if (g_gps.size() >= 8) return;
         tex->AddRef();
         g_gps.push_back({tex, d, {}, seq});
-        if (lostShown) g_gpsSkip = std::max(0, GetSettings().gpsTakeoverPick);  // a new pair: same pick as at the start
+        if (lostShown) {
+            g_gpsSkip = std::max(0, GetSettings().gpsTakeoverPick);  // a new pair: same pick as at the start
+            g_gpsManual = false;                                       // an older Ctrl+Shift+F10 pick was for the old pair
+        }
         index = g_gps.size() - 1;
         if (!g_gpsOff && !g_gpsShown) {
             if (g_gpsSkip > 0) --g_gpsSkip;
             else select = true;
+        } else if (g_gpsShown && !g_gpsOff && !g_gpsManual && GetSettings().gpsTakeoverPick == 0 && seq % 2 == 1) {
+            // The game makes its cab screen textures in pairs and the displays show the second one (a flipped copy of
+            // the first): seen on the coaches and the ATS Kenworth W900, where the picture on the first stayed
+            // invisible. The first was picked automatically, so move on to its second half as soon as it exists.
+            for (const GpsCand& c : g_gps) {
+                if (c.tex == g_gpsShown && c.seq + 1 == seq) select = secondHalf = true;
+            }
         }
     }
     if (lostShown) {
@@ -331,7 +342,10 @@ void OnGpsTargetCreated(const D3D11_TEXTURE2D_DESC& d, ID3D11Texture2D* tex) {
         LogDesc("TAKEOVER cab screen candidate", d, false);
         Logf("TAKEOVER candidate #%zu = %p%s", index, static_cast<void*>(tex), select ? " (shown)" : "");
     }
-    if (select) GpsSelect(tex, lostShown ? "new screen after the old one was released" : "first screen");
+    if (select) {
+        GpsSelect(tex, secondHalf ? "second of the pair: the one the game draws"
+                                  : lostShown ? "new screen after the old one was released" : "first screen");
+    }
 }
 
 // A new view may reuse the address of a released one: drop it from every candidate's list.
@@ -368,6 +382,7 @@ void GpsCycle() {
         if (!g_gpsShown) next = g_gps.empty() ? nullptr : g_gps[0].tex;
         else if (at + 1 < g_gps.size()) next = g_gps[at + 1].tex;
         g_gpsOff = next == nullptr;
+        g_gpsManual = true;
     }
     GpsSelect(next, "Ctrl+Shift+F10");
 }
