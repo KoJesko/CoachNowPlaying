@@ -55,12 +55,14 @@ std::atomic<bool> g_takeover{false};
 // Reverse gear (telemetry): while it is in, and kReverseHoldMs after, the takeover lets the game's own cab screen show,
 // so vehicles with a park/backup camera (ATS Road Trip cars, trucks with camera mirrors) show the camera as usual.
 // With a CarPlay mod nothing is needed: the game puts its park camera page (UI group 910/911) over the mod's pages.
-constexpr ULONGLONG kReverseHoldMs = 2000;
+// The game leaves its camera page the moment reverse goes out, so the picture comes back at once (a hold left the music
+// page empty for 2 s with the Road Trip mod). Kept as a constant for vehicles that may need one.
+constexpr ULONGLONG kReverseHoldMs = 0;
 std::atomic<bool> g_reverse{false};
 std::atomic<ULONGLONG> g_reverseUntil{0};
 std::atomic<bool> g_cameraVehicle{false};  // the current vehicle is listed in [screen] reverse_camera
 
-// Reversing in a vehicle with a backup camera (and 2 s after): the game's own picture shows. Without a mod that is the
+// Reversing in a vehicle with a backup camera: the game's own picture shows. Without a mod that is the
 // whole cab screen; with the Road Trip screens mod the music picture stays unswapped, so the mod's transparent
 // placeholder lets the camera page show through (the music page's layer is above the camera's on most cars).
 bool PassThroughForCamera() {
