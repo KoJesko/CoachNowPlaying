@@ -34,7 +34,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scs_hashfs import HashFs  # noqa: E402
 
-MOD_VERSION = "1.3.0"
+MOD_VERSION = "1.3.1"
 ATS_APPID = "270880"
 
 # Vehicles with an infotainment screen, by DLC archive. Cars without one (Mustang 1967, Charger 1970, Viper GTS,
@@ -248,6 +248,14 @@ def set_layer(text, name, layer):
     return text[:x["start"]] + body + text[x["end"]:]
 
 
+def shift_layers(text, start):
+    """Every unit with a layer >= `start` moved up one: a free layer at `start`."""
+    for n, x in units(text).items():
+        if x["layer"] and x["layer"].lstrip("-").isdigit() and int(x["layer"]) >= start:
+            text = set_layer(text, n, int(x["layer"]) + 1)
+    return text
+
+
 def lift_camera(text, above):
     """The park camera (groups 910/911 and everything in them) moved up so that its lowest layer is above `above`:
     the game shows its camera over our pictures for exactly as long as it wants (as with the CarPlay mods for coaches),
@@ -319,6 +327,7 @@ def patch_screen(text, path):
     # dock sits right on the icons, the way it sits on the RAM's bar. The tabs' usual top is the most common one (the
     # selected tab may stand higher).
     dock_area = area
+    seated = False
     W = area[1] - area[0]
     owners = {n for n, x in u.items() if x["id"] == "950" and x["kind"] == "ui::group"} | {map_page}
     tops = [round(x["rect"][2]) for x in u.values()
@@ -329,8 +338,21 @@ def patch_screen(text, path):
         if area[3] - icons_top > 15:
             dock_area = (area[0], area[1], area[2], icons_top)
             widgets = [w for w in widgets if w[3] > area[3] + 2]  # the bar's own tabs (selected Nav) do not stop the dock
+            seated = True
     bar = dock_rect(dock_area, widgets, DOCK_TALL_ASPECT if tall else DOCK_ASPECT)
     layer_map = top(map_page) + 1
+    if seated:
+        # The selected tab (Nav) stands higher than the others, into the dock: the dock goes in a layer of its own right
+        # below the tabs that reach into it (everything from there up moves up one), so the tab is drawn over it.
+        bl, br, bt, bb = bar
+        reach = [int(x["layer"]) for n, x in u.items()
+                 if x["parent"] in owners and x["rect"] and x["kind"] != "ui::group" and x["layer"]
+                 and x["layer"].lstrip("-").isdigit() and x["rect"][0] < br and x["rect"][1] > bl
+                 and x["rect"][2] > bb + 2 and x["rect"][3] <= bb + 2 and (x["rect"][1] - x["rect"][0]) < 0.5 * W]
+        if reach and min(reach) < layer_map:
+            layer_map = min(reach)
+            text = shift_layers(text, layer_map)
+            u = units(text)
     new = [element(".etsnp.dock", map_page, layer_map, bar,
                    f"<img src={PH_DIR}/{'docktall' if tall else 'dock'}.mat xscale=stretch yscale=stretch>")]
 
