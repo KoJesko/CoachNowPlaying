@@ -175,12 +175,26 @@ def fit(rect, aspect, margin=0.04):
     return (cx - w / 2, cx + w / 2, cy + h / 2, cy - h / 2)
 
 
-def usable_area(u, pages, area):
+def usable_area(u, pages, area, page="100"):
     """The map rectangle minus the screen's own bars that lie over its edges (a full-width bar along the top or the
-    bottom, a tall bar down the left or the right), from the always-visible group (id 950) and the map page."""
+    bottom, a tall bar down the left or the right), from the always-visible group (id 950) and the page itself (the
+    map page's bars are not on the music page)."""
     l, r, t, b = area
     W, H = r - l, t - b
-    owners = {n for n, x in u.items() if x["id"] == "950" and x["kind"] == "ui::group"} | {pages["100"]}
+    owners = {n for n, x in u.items() if x["id"] == "950" and x["kind"] == "ui::group"} | {pages[page]}
+    def holds_content(bar):
+        """Something sits inside this bar (text, an icon, a widget): its centre lies in it."""
+        bl, br, bt, bb = bar
+        for y in u.values():
+            if y["parent"] not in owners or not y["rect"] or y["rect"] == bar or y["kind"] == "ui::group":
+                continue
+            yl, yr, yt, yb = y["rect"]
+            if (yr - yl) >= 0.9 * W and (yt - yb) >= 0.9 * H:
+                continue
+            if bl <= (yl + yr) / 2 <= br and bb <= (yt + yb) / 2 <= bt:
+                return True
+        return False
+
     for x in u.values():
         if x["parent"] not in owners or not x["rect"] or "bare_map.mat" in x["text"]:
             continue
@@ -188,6 +202,8 @@ def usable_area(u, pages, area):
         w, h = xr - xl, xt - xb
         if w >= 0.9 * W and h >= 0.9 * H:
             continue  # a background behind everything
+        if page != "100" and min(w, h) < 0.1 * H and not holds_content(x["rect"]):
+            continue  # a thin empty bar (F-150's SYNC sub-bar): the music picture may cover it
         if w >= 0.8 * W and xb <= b + 1 and xt < (b + t) / 2:
             b = max(b, xt)       # bar along the bottom
         elif w >= 0.8 * W and xt >= t - 1 and xb > (b + t) / 2:
@@ -255,7 +271,8 @@ def patch_screen(text, path):
     if not maps:
         raise ValueError(f"{path}: the map page has no map element")
     area = max(maps, key=lambda x: (x["rect"][1] - x["rect"][0]) * (x["rect"][2] - x["rect"][3]))["rect"]
-    area = usable_area(u, pages, area)
+    map_rect = area
+    area = usable_area(u, pages, map_rect)
     def top(page):
         layers = [x["layer"] for x in u.values() if x["parent"] == page]
         return max([int(v) for v in layers if v and v.lstrip("-").isdigit()] + [0])
@@ -276,6 +293,8 @@ def patch_screen(text, path):
     # the page background sits right below the park camera's layers (groups 910/911, shown over the page while
     # reversing) on most cars and layers count across groups, so the picture is above the camera. While reversing the
     # plugin leaves the placeholder transparent instead.
+    music_id = "300" if "300" in pages else "200"
+    area = usable_area(u, pages, map_rect, music_id)  # without the map page's own bars
     k = round((area[1] - area[0]) / (area[2] - area[3]) * 50)
     music_ph = (f"np_a{k}", SHAPE_BASE + 4 * k)
     pic = fit(area, k / 50, margin=0.0)
