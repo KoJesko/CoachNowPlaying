@@ -25,6 +25,9 @@ extern "C" {
 }
 
 #include <MinHook.h>
+
+#include <atomic>
+#include <thread>
 #include <shlobj.h>
 
 // EtsNowPlaying 2 is built on CoachNowPlaying (by videtess, itself based on EtsNowPlaying 1.1.4). It no longer patches
@@ -128,6 +131,10 @@ SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const info, const scs
 
 }  // namespace
 
+// Background retries of the D3D11 hooks when they could not be installed at start-up (see scs_telemetry_init).
+std::thread g_gfxRetry;
+std::atomic<bool> g_gfxRetryStop{false};
+
 extern "C" SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version,
                                             const scs_telemetry_init_params_t* const params) {
     if (version != SCS_TELEMETRY_VERSION_1_00 && version != SCS_TELEMETRY_VERSION_1_01) return SCS_RESULT_unsupported;
@@ -179,6 +186,24 @@ extern "C" SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version,
         if (takeover) ep::kScreenHeight = 1024;
         const bool touch = takeover && features.touch && settings.touch;
         bool gfx = ep::D3D11HooksInstall(features.screen, features.upload, touch);
+        if (!gfx) {
+            // Something in the process refused the throwaway device at start-up (seen in ATS sessions started through a
+            // launcher that also starts TruckersMP). Try again in the background for two minutes: hooks installed late
+            // still catch the next cab screen the game makes (vehicle change, Infotainment, switching the power).
+            g_gfxRetry = std::thread([screen = features.screen, upload = features.upload, touch] {
+                for (int i = 1; i <= 40; ++i) {
+                    for (int t = 0; t < 30; ++t) {
+                        if (g_gfxRetryStop.load()) return;
+                        Sleep(100);
+                    }
+                    if (ep::D3D11HooksInstall(screen, upload, touch)) {
+                        ep::Logf("D3D11 hooks installed on try %d (%d s after start)", i + 1, i * 3);
+                        return;
+                    }
+                }
+                ep::Logf("D3D11 hooks: gave up after 2 minutes, no screen features in this session");
+            });
+        }
         ep::MediaStart();  // Windows media controls (Spotify, ...) or, on Linux, the MPRIS bridge
         ep::CoverLookupStart();
         ep::ExtraSourcesStart();
@@ -212,6 +237,8 @@ extern "C" SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version,
 
 extern "C" SCSAPI_VOID scs_telemetry_shutdown(void) {
     ep::Logf("shutdown");
+    g_gfxRetryStop = true;
+    if (g_gfxRetry.joinable()) g_gfxRetry.join();
     ep::NetHooksDisable();
     ep::D3D11HooksDisable();
     ep::EtaStop();
