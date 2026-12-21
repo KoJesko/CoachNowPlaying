@@ -210,6 +210,18 @@ def is_widget(rect, area):
     return xr > l and xl < r and xb < (t + b) / 2 and xt > b
 
 
+def set_rect(text, name, rect):
+    """`text` with the coords of unit `name` changed to `rect` (l, r, t, b)."""
+    x = units(text)[name]
+    body = text[x["start"]:x["end"]]
+    for key, v in zip(("coords_l", "coords_r", "coords_t", "coords_b"), rect):
+        body, n = re.subn(r"^(\s*" + key + r":\s*).*?(\s*)$", lambda m, v=v: f"{m.group(1)}{int(round(v))}{m.group(2)}",
+                          body, count=1, flags=re.M)
+        if n != 1:
+            raise ValueError(f"{name}: no {key}")
+    return text[:x["start"]] + body + text[x["end"]:]
+
+
 def dock_rect(area, widgets, aspect, gap=6, touch=8):
     """The dock: flush on the bottom edge of `area`, as wide as it can be. A widget in the dock's band (more than
     `touch` units into it) ends the dock before it - from the right if it sits right of the middle, else from the
@@ -270,6 +282,18 @@ def patch_screen(text, path):
     cam = [int(x["layer"]) for x in u.values()
            if ids.get(x["parent"]) in ("910", "911") and x["layer"] and x["layer"].lstrip("-").isdigit()]
     lay = [top(music_page) + 1]
+    # The page's own full-screen picture (Challenger: the "off display" page, Bronco: a logo page) also covers the
+    # screen's own bars (Uconnect / SYNC top and bottom bars), which the other pages show. On the music page it is cut
+    # down to the free area, under our picture, so those bars stay on screen.
+    sl, sr, st, sb = u[music_page]["rect"] or area
+    clipped = []
+    for n, x in units(text).items():
+        if x["parent"] != music_page or not x["rect"] or x["kind"] == "ui::group":
+            continue
+        xl, xr, xt, xb = x["rect"]
+        if (xr - xl) >= 0.95 * (sr - sl) and (xt - xb) >= 0.85 * (st - sb):
+            text = set_rect(text, n, area)
+            clipped.append(n.split(".")[-1])
     new += [element(".etsnp.np", music_page, lay[0], pic,
                     f"<img src={PH_DIR}/{music_ph[0]}.mat xscale=stretch yscale=stretch>")]
     text = add_children(text, map_page, [".etsnp.dock"])
@@ -280,7 +304,7 @@ def patch_screen(text, path):
     kept = sorted(x["id"] for x in units(text).values() if x["id"] in ("910", "911"))
     return text, {"map_page": map_page, "music_page": music_page, "camera_groups_kept": kept, "bar": bar, "music": pic,
                   "tall": tall, "music_layers": lay, "camera_min_layer": min(cam) if cam else None,
-                  "music_placeholder": music_ph}
+                  "music_placeholder": music_ph, "clipped": clipped}
 
 
 def gps_path(fs, vehicle):
@@ -315,7 +339,8 @@ def build(game_dir, log=print):
             cams = ", ".join(info["camera_groups_kept"]) or "none"
             log(f"  {v}: {gp} - bar on {info['map_page']} at {tuple(round(c) for c in info['bar'])}, "
                 f"music on {info['music_page']} ({info['music_placeholder'][0]}, "
-                f"{tuple(round(c) for c in info['music'])}) at layers {info['music_layers']} "
+                f"{tuple(round(c) for c in info['music'])}) at layers {info['music_layers']}"
+                f"{' (page picture ' + ', '.join(info['clipped']) + ' cut to it)' if info['clipped'] else ''} "
                 f"(camera from layer {info['camera_min_layer']}), camera groups kept: {cams}")
             done.append(v)
     if not done:
