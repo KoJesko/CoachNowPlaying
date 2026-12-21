@@ -1,0 +1,54 @@
+name: Sync etsnowplaying branch
+
+# EtsNowPlaying 2 is built on this repository's linux branch and developed in KoJesko/EtsNowPlaying. This keeps the
+# branch `etsnowplaying` here equal to EtsNowPlaying's `linux`: hourly, and by hand from the Actions tab.
+# Fast-forward only: if `etsnowplaying` got commits of its own (or EtsNowPlaying's history was rewritten), the run fails
+# and nothing is overwritten. EtsNowPlaying is public, so reading it needs no secret; pushing uses this repository's own
+# token. That token may not push commits that change files under .github/workflows/: if EtsNowPlaying changes its
+# CI files, this run fails with GitHub's "workflows permission" error; push that update once by hand
+# (git push git@github.com:KoJesko/CoachNowPlaying.git <EtsNowPlaying linux>:etsnowplaying) and it carries on.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-etsnowplaying
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'KoJesko/CoachNowPlaying'
+    runs-on: ubuntu-latest
+    env:
+      SOURCE: https://github.com/KoJesko/EtsNowPlaying.git
+      SOURCE_BRANCH: linux
+      TARGET_BRANCH: etsnowplaying
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: true  # needed for the push below
+      - name: Fast-forward etsnowplaying to EtsNowPlaying's linux
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags "$SOURCE" "+refs/heads/$SOURCE_BRANCH:refs/remotes/source/$SOURCE_BRANCH"
+          new="$(git rev-parse "refs/remotes/source/$SOURCE_BRANCH")"
+          if git ls-remote --exit-code --heads origin "$TARGET_BRANCH" >/dev/null; then
+            git fetch --quiet --no-tags origin "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"
+            old="$(git rev-parse "refs/remotes/origin/$TARGET_BRANCH")"
+            if [ "$old" = "$new" ]; then
+              echo "$TARGET_BRANCH is up to date ($new)"
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$old" "$new"; then
+              echo "::error::$TARGET_BRANCH ($old) is not an ancestor of EtsNowPlaying/$SOURCE_BRANCH ($new): not a fast-forward, nothing pushed"
+              exit 1
+            fi
+          fi
+          git push origin "$new:refs/heads/$TARGET_BRANCH"
+          echo "$TARGET_BRANCH -> $new"
