@@ -876,6 +876,12 @@ void PageDetect() {
     static int state = 0;  // 0 shown, 1 maybe blank, 2 blank
     static ULONGLONG since = 0;
     const ULONGLONG now = GetTickCount64();
+    if (PassThroughForCamera()) {
+        // Reversing: we hand the screen to the game ourselves, so "CarPlay not drawn" is not the Infotainment button.
+        // Without this the way back from reverse counted as a page change (music -> trip -> map).
+        state = 0;
+        return;
+    }
     const bool blankNow = g_dashBound && !g_carplayDrawn;
     if (g_carplayDrawn) {
         if (state == 2) OnScreenCameBack(since);  // not if the power went off while it was blank
