@@ -1124,6 +1124,7 @@ HRESULT STDMETHODCALLTYPE HookCreateTexture2D(ID3D11Device* dev, const D3D11_TEX
 
 // ---- GPS takeover pages ----------------------------------------------------------------------------------------------
 std::vector<uint8_t> g_barPixels;  // map page: the now-playing bar, RGBA, rows of the bar rectangle (render thread)
+std::vector<std::pair<int, int>> g_barSpans;  // per row of the bar rectangle: the painted columns [first, last) (pill)
 int g_bar[4] = {0, 0, 0, 0};       // x0 y0 x1 y1 in texture pixels, empty = no bar
 uint64_t g_frameNo = 0;            // counts Present calls
 uint64_t g_compositeFrame = ~0ull; // frame in which the map page was last composed
@@ -1156,9 +1157,21 @@ void UploadTakeoverFrame(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const F
             return;
         }
         g_barPixels.resize(static_cast<size_t>(w) * h * 4);
+        g_barSpans.assign(static_cast<size_t>(h), {0, 0});
         for (int y = 0; y < h; ++y) {
-            ToRgba(frame.data + static_cast<size_t>(g_bar[1] + y) * frame.pitch + static_cast<size_t>(g_bar[0]) * 4,
-                   &g_barPixels[static_cast<size_t>(y) * w * 4], static_cast<size_t>(w));
+            uint8_t* row = &g_barPixels[static_cast<size_t>(y) * w * 4];
+            ToRgba(frame.data + static_cast<size_t>(g_bar[1] + y) * frame.pitch + static_cast<size_t>(g_bar[0]) * 4, row,
+                   static_cast<size_t>(w));
+            // The frame is transparent around the rounded bar: only its painted pixels go onto the map, as opaque ones.
+            int first = -1, last = -1;
+            for (int x = 0; x < w; ++x) {
+                if (row[4 * x + 3] >= 128) {
+                    if (first < 0) first = x;
+                    last = x;
+                }
+                row[4 * x + 3] = 255;
+            }
+            if (first >= 0) g_barSpans[static_cast<size_t>(y)] = {first, last + 1};
         }
         return;
     }
@@ -1197,10 +1210,16 @@ void ComposeMapPage(ID3D11DeviceContext* ctx) {
                      static_cast<unsigned>(b.Format), static_cast<unsigned>(a.Format), g_bar[0], g_bar[1], g_bar[2], g_bar[3],
                      g_barPixels.size());
             }
-            if (w > 0 && h > 0 && g_barPixels.size() == static_cast<size_t>(w) * h * 4) {
-                D3D11_BOX box{static_cast<UINT>(g_bar[0]), static_cast<UINT>(g_bar[1]), 0, static_cast<UINT>(g_bar[2]),
-                              static_cast<UINT>(g_bar[3]), 1};
-                ctx->UpdateSubresource(ours, 0, &box, g_barPixels.data(), static_cast<UINT>(w) * 4, 0);
+            if (w > 0 && h > 0 && g_barPixels.size() == static_cast<size_t>(w) * h * 4 &&
+                g_barSpans.size() == static_cast<size_t>(h)) {
+                for (int y = 0; y < h; ++y) {  // row by row: the map stays visible around the rounded corners
+                    const auto [first, last] = g_barSpans[static_cast<size_t>(y)];
+                    if (last <= first) continue;
+                    D3D11_BOX box{static_cast<UINT>(g_bar[0] + first), static_cast<UINT>(g_bar[1] + y), 0,
+                                  static_cast<UINT>(g_bar[0] + last), static_cast<UINT>(g_bar[1] + y + 1), 1};
+                    ctx->UpdateSubresource(ours, 0, &box, &g_barPixels[(static_cast<size_t>(y) * w + first) * 4],
+                                           static_cast<UINT>(w) * 4, 0);
+                }
             }
         } else {
             static bool logged = false;

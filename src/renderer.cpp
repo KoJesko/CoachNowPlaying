@@ -793,23 +793,48 @@ void Renderer::DrawMapBar(const RadioSnapshot* radio, const MediaSnapshot* media
     } else {
         return;  // nothing playing: the plain map
     }
-    const float h = 86, y0 = canvasH_ - h;
+    // A floating "glass" pill above the bottom edge: the map shows around its rounded corners and below it, so the edge of
+    // the screen (on some trucks the game's own black band) no longer meets the bar. The map behind it is on the GPU, so
+    // the glass is drawn as a frosted gradient with a light rim rather than a real blur.
+    const float m = 14, h = 78, x0 = m, x1 = canvasW_ - m, y1 = canvasH_ - m, y0 = y1 - h, rad = 24;
+    const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(x0, y0, x1, y1), rad, rad);
     rt_->SetTransform(uiTransform_);
-    Fill(D2D1::RoundedRect(D2D1::RectF(0, y0, canvasW_, canvasH_), 0, 0), Rgb(0.06f, 0.07f, 0.09f));
-    Fill(D2D1::RoundedRect(D2D1::RectF(0, y0, canvasW_, y0 + 3), 0, 0), Rgb(accent_.r, accent_.g, accent_.b));
-    float tx = 24;
-    if (media && cover_) {
-        DrawCover(16, y0 + 9, 68);
-        tx = 100;
+    {
+        D2D1_GRADIENT_STOP stops[2] = {{0.0f, Rgb(0.20f + accent_.r * 0.10f, 0.22f + accent_.g * 0.10f, 0.27f + accent_.b * 0.10f)},
+                                       {1.0f, Rgb(0.07f, 0.08f, 0.10f)}};
+        ComPtr<ID2D1GradientStopCollection> coll;
+        ComPtr<ID2D1LinearGradientBrush> grad;
+        if (SUCCEEDED(rt_->CreateGradientStopCollection(stops, 2, coll.GetAddressOf())) &&
+            SUCCEEDED(rt_->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, y0), D2D1::Point2F(0, y1)), coll.Get(),
+                grad.GetAddressOf()))) {
+            rt_->FillRoundedRectangle(pill, grad.Get());
+        } else {
+            Fill(pill, Rgb(0.10f, 0.11f, 0.14f));
+        }
+        // rim: bright along the top, fading towards the bottom
+        D2D1_GRADIENT_STOP rim[2] = {{0.0f, Rgb(1, 1, 1, 0.55f)}, {1.0f, Rgb(1, 1, 1, 0.06f)}};
+        ComPtr<ID2D1GradientStopCollection> rc;
+        ComPtr<ID2D1LinearGradientBrush> rb;
+        if (SUCCEEDED(rt_->CreateGradientStopCollection(rim, 2, rc.GetAddressOf())) &&
+            SUCCEEDED(rt_->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, y0), D2D1::Point2F(0, y1)), rc.Get(), rb.GetAddressOf()))) {
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0 + 1, y0 + 1, x1 - 1, y1 - 1), rad - 1, rad - 1), rb.Get(), 2.0f);
+        }
     }
-    Text(line1, tx, y0 + 10, canvasW_ - tx - 150, 40, 30, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
-    Text(line2, tx, y0 + 48, canvasW_ - tx - 150, 32, 22, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.75f));
-    Text(Clock(), canvasW_ - 140, y0 + 24, 120, 40, 28, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.8f), false,
+    float tx = x0 + 22;
+    if (media && cover_) {
+        DrawCover(x0 + 11, y0 + 9, 60);
+        tx = x0 + 86;
+    }
+    Text(line1, tx, y0 + 8, x1 - tx - 150, 38, 28, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
+    Text(line2, tx, y0 + 42, x1 - tx - 150, 30, 20, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.75f));
+    Text(Clock(), x1 - 150, y0 + 20, 128, 38, 26, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.85f), false,
          DWRITE_TEXT_ALIGNMENT_TRAILING);
     rt_->SetTransform(drawTransform_);
     // The bar's rectangle in texture pixels (the transform may rotate or mirror it).
     float xs[4], ys[4];
-    const D2D1_POINT_2F corners[4] = {{0, y0}, {canvasW_, y0}, {0, canvasH_}, {canvasW_, canvasH_}};
+    const D2D1_POINT_2F corners[4] = {{x0, y0}, {x1, y0}, {x0, y1}, {x1, y1}};
     for (int i = 0; i < 4; ++i) {
         const D2D1_POINT_2F p = uiTransform_.TransformPoint(corners[i]);
         xs[i] = p.x;
@@ -903,7 +928,7 @@ void Renderer::Frame(double t) {
         if (!r && pageMedia.hasSession && pageMedia.playing && !pageMedia.title.empty()) m = &pageMedia;
 #endif
         rt_->SetTransform(D2D1::Matrix3x2F::Identity());
-        rt_->Clear(D2D1::ColorF(0, 0, 0, 1));
+        rt_->Clear(D2D1::ColorF(0, 0, 0, 0));  // transparent: only the bar's own pixels go onto the map
         rt_->SetTransform(drawTransform_);
         DrawMapBar(r, m);
     }
