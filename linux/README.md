@@ -77,7 +77,10 @@ The installer:
    `ets2-local-radio` launcher, `~/ets2-local-radio` or `~/GitHub/ets2-local-radio`; or set `BRIDGE_DIR`). Without a
    clone it downloads the bridge from that repo's `linux-v1.1.0` release and checks it against a pinned SHA-256.
 
-Copy the `CoachNowPlaying_piper` folder from the upstream release ZIP too if you want the voice announcements.
+For the voice announcements, run `./linux/get-piper.sh` (or `get-piper.sh` from the release). It downloads Piper
+with the German and British English voice from upstream's release into `plugins/CoachNowPlaying_piper/`. Add the
+languages you want: `./linux/get-piper.sh fr pl` (`--list` shows them, `all` takes every voice, about 2 GB). Every
+file is checked against a pinned sha256; nothing is bundled with this fork.
 
 ### Announcements on coach jobs
 
@@ -123,8 +126,8 @@ reuses CoachNowPlaying's own view swap. For Prism itself on Linux/Wayland, see
 ### English announcements
 
 Since 0.8.0 the plugin picks the Piper voice for each announcement language from `CoachNowPlaying_piper/voice/`
-(see upstream's README for the language list). For English, put an English voice there, both the `.onnx` and the
-`.onnx.json` file. One example is "Ryan" (high quality, US English, CC BY-NC-SA 4.0, so it isn't included here):
+(see upstream's README for the language list). `get-piper.sh` installs British English (Alan); `get-piper.sh en_US`
+adds upstream's US voice. For another English voice, put both the `.onnx` and the `.onnx.json` file there. One example is "Ryan" (high quality, US English, CC BY-NC-SA 4.0, so it isn't included here):
 
 - [en_US-ryan-high.onnx](https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/high/en_US-ryan-high.onnx)
 - [en_US-ryan-high.onnx.json](https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/high/en_US-ryan-high.onnx.json)
