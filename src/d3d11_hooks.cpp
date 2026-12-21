@@ -981,6 +981,13 @@ bool ScreenDrawHidden(ID3D11DeviceContext* ctx, UINT start, INT base) {
         Logf("TAKEOVER the displays share target, viewport and clip rectangle: telling them apart by draw order");
         d.ord = ord;
     }
+    if (ql.ok && d.px1 > d.px0 &&
+        std::any_of(g_draws.begin(), g_draws.end(), [](const ScreenDraw& e) { return !(e.px1 > e.px0); })) {
+        // Draws listed before the quad layout was known have no position: they are the same displays, listed again now
+        // (the Mustang's one phone counted as two, so it was not seen as a one-screen car).
+        g_draws.clear();
+        Logf("TAKEOVER displays known by position now: the list starts again");
+    }
     auto it = std::find(g_draws.begin(), g_draws.end(), d);
     if (it != g_draws.end()) g_drawTick[it - g_draws.begin()] = GetTickCount64();
     if (it == g_draws.end() && g_draws.size() < kMaxDraws) {
