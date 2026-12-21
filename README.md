@@ -32,7 +32,8 @@ itself split off EtsNowPlaying 1.1.4. EtsNowPlaying 1.x redirected the GPS textu
 
 - **Lit like the rest of the dashboard.** With a CarPlay mod the picture is drawn by the game's own UI, like every other
   element of that screen, instead of being pushed into the GPS texture from outside.
-- **The backup camera keeps working.** When you reverse, the game shows its park camera page as usual. Without a mod
+- **The backup camera keeps working.** When you reverse, the game shows its park camera page as usual (the mods keep
+  it above every page, so it stays exactly as long as the game shows it). Without a mod
   the plugin hands the screen back to the game while reverse is engaged, on the vehicles that have a camera (the Road
   Trip cars; see `reverse_camera`).
 - **ATS Road Trip cars**: F-150 2023, Bronco 2024, Challenger 2023 and RAM 1500 2025 get a music page and a now-playing bar

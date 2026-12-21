@@ -34,7 +34,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scs_hashfs import HashFs  # noqa: E402
 
-MOD_VERSION = "1.2.0"
+MOD_VERSION = "1.3.0"
 ATS_APPID = "270880"
 
 # Vehicles with an infotainment screen, by DLC archive. Cars without one (Mustang 1967, Charger 1970, Viper GTS,
@@ -238,6 +238,38 @@ def set_rect(text, name, rect):
     return text[:x["start"]] + body + text[x["end"]:]
 
 
+def set_layer(text, name, layer):
+    """`text` with the layer of unit `name` changed."""
+    x = units(text)[name]
+    body = text[x["start"]:x["end"]]
+    body, n = re.subn(r"^(\s*layer:\s*).*?(\s*)$", lambda m: f"{m.group(1)}{layer}{m.group(2)}", body, count=1, flags=re.M)
+    if n != 1:
+        raise ValueError(f"{name}: no layer")
+    return text[:x["start"]] + body + text[x["end"]:]
+
+
+def lift_camera(text, above):
+    """The park camera (groups 910/911 and everything in them) moved up so that its lowest layer is above `above`:
+    the game shows its camera over our pictures for exactly as long as it wants (as with the CarPlay mods for coaches),
+    the plugin does not have to know about reverse. Layers count across groups; a tie is drawn in no fixed order."""
+    u = units(text)
+    cams = {n for n, x in u.items() if x["kind"] == "ui::group" and x["id"] in ("910", "911")}
+    inside = set(cams)
+    grew = True
+    while grew:
+        more = {n for n, x in u.items() if x["parent"] in inside} - inside
+        grew = bool(more)
+        inside |= more
+    num = {n: int(u[n]["layer"]) for n in inside if u[n]["layer"] and u[n]["layer"].lstrip("-").isdigit()}
+    leaves = [v for n, v in num.items() if n not in cams] or list(num.values())
+    if not leaves or min(leaves) > above:
+        return text, 0
+    delta = above + 1 - min(leaves)
+    for n, v in num.items():
+        text = set_layer(text, n, v + delta)
+    return text, delta
+
+
 def dock_rect(area, widgets, aspect, gap=6, touch=8):
     """The dock: flush on the bottom edge of `area`, as wide as it can be. A widget in the dock's band (more than
     `touch` units into it) ends the dock before it - from the right if it sits right of the middle, else from the
@@ -303,10 +335,8 @@ def patch_screen(text, path):
                    f"<img src={PH_DIR}/{'docktall' if tall else 'dock'}.mat xscale=stretch yscale=stretch>")]
 
     # music page: the plugin's picture over the whole free area, just above the page's own background; its placeholder
-    # tells the plugin the shape (wide layout, or portrait when taller than wide). Nothing opaque of ours goes there:
-    # the page background sits right below the park camera's layers (groups 910/911, shown over the page while
-    # reversing) on most cars and layers count across groups, so the picture is above the camera. While reversing the
-    # plugin leaves the placeholder transparent instead.
+    # tells the plugin the shape (wide layout, or portrait when taller than wide). The park camera is lifted above it
+    # (see lift_camera).
     music_id = "300" if "300" in pages else "200"
     area = usable_area(u, pages, map_rect, music_id)  # without the map page's own bars
     k = round((area[1] - area[0]) / (area[2] - area[3]) * 50)
@@ -329,6 +359,7 @@ def patch_screen(text, path):
             clipped.append(n.split(".")[-1])
     new += [element(".etsnp.np", music_page, lay[0], pic,
                     f"<img src={PH_DIR}/{music_ph[0]}.mat xscale=stretch yscale=stretch>")]
+    text, cam_lift = lift_camera(text, max(layer_map, lay[0]))
     text = add_children(text, map_page, [".etsnp.dock"])
     text = add_children(text, music_page, [".etsnp.np"])
     end = text.rstrip().rfind("}")  # the SiiNunit's own closing brace
@@ -337,7 +368,7 @@ def patch_screen(text, path):
     kept = sorted(x["id"] for x in units(text).values() if x["id"] in ("910", "911"))
     return text, {"map_page": map_page, "music_page": music_page, "camera_groups_kept": kept, "bar": bar, "music": pic,
                   "tall": tall, "music_layers": lay, "camera_min_layer": min(cam) if cam else None,
-                  "music_placeholder": music_ph, "clipped": clipped}
+                  "music_placeholder": music_ph, "clipped": clipped, "camera_lift": cam_lift}
 
 
 def gps_path(fs, vehicle):
@@ -374,7 +405,7 @@ def build(game_dir, log=print):
                 f"music on {info['music_page']} ({info['music_placeholder'][0]}, "
                 f"{tuple(round(c) for c in info['music'])}) at layers {info['music_layers']}"
                 f"{' (page picture ' + ', '.join(info['clipped']) + ' cut to it)' if info['clipped'] else ''} "
-                f"(camera from layer {info['camera_min_layer']}), camera groups kept: {cams}")
+                f"(camera from layer {info['camera_min_layer']}, lifted by {info['camera_lift']}), camera groups kept: {cams}")
             done.append(v)
     if not done:
         raise SystemExit("No Road Trip car with an infotainment screen found (dlc_rt_ford / dlc_rt_dodge).")
