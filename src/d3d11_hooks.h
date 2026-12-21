@@ -22,5 +22,8 @@ bool TakeoverActive();
 // Telemetry gear: true while the vehicle is in reverse. The takeover then shows the game's own cab screen (with its
 // park/backup camera) and comes back a moment after reverse is left.
 void TakeoverSetReverse(bool reversing);
+// Telemetry vehicle id (e.g. "vehicle.ford.f150_23"): the reverse handover above only happens for vehicles listed in
+// [screen] reverse_camera, whose own screen shows a backup camera. Others keep the picture while reversing.
+void TakeoverSetVehicle(const std::string& vehicleId);
 
 }  // namespace ep

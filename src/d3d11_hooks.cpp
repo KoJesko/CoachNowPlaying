@@ -58,9 +58,10 @@ std::atomic<bool> g_takeover{false};
 constexpr ULONGLONG kReverseHoldMs = 2000;
 std::atomic<bool> g_reverse{false};
 std::atomic<ULONGLONG> g_reverseUntil{0};
+std::atomic<bool> g_cameraVehicle{false};  // the current vehicle is listed in [screen] reverse_camera
 
 bool PassThroughForCamera() {
-    if (!g_takeover.load(std::memory_order_relaxed)) return false;
+    if (!g_takeover.load(std::memory_order_relaxed) || !g_cameraVehicle.load(std::memory_order_relaxed)) return false;
     if (g_reverse.load(std::memory_order_relaxed)) return true;
     const ULONGLONG until = g_reverseUntil.load(std::memory_order_relaxed);
     return until != 0 && GetTickCount64() < until;
@@ -1663,9 +1664,29 @@ int TakeoverPage() { return g_page.load(std::memory_order_relaxed); }
 namespace ep {
 bool TakeoverActive() { return g_takeover.load(std::memory_order_relaxed); }
 
+void TakeoverSetVehicle(const std::string& vehicleId) {
+    std::string id;
+    for (char ch : vehicleId) id += static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    bool camera = false;
+    const std::string& list = GetSettings().reverseCameraVehicles;
+    for (size_t a = 0; a <= list.size() && !camera;) {
+        size_t b = list.find(',', a);
+        if (b == std::string::npos) b = list.size();
+        std::string tok = list.substr(a, b - a);
+        while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
+        while (!tok.empty() && tok.back() == ' ') tok.pop_back();
+        camera = !tok.empty() && id.find(tok) != std::string::npos;
+        a = b + 1;
+    }
+    if (g_cameraVehicle.exchange(camera) != camera || camera)
+        Logf("TAKEOVER vehicle '%s': %s", vehicleId.c_str(),
+             camera ? "backup camera, the game's screen shows in reverse" : "no backup camera, the picture stays in reverse");
+}
+
 void TakeoverSetReverse(bool reversing) {
     if (reversing) {
-        if (!g_reverse.exchange(true) && g_takeover.load()) Logf("TAKEOVER reverse gear: the game's screen (park camera) shows");
+        if (!g_reverse.exchange(true) && g_takeover.load() && g_cameraVehicle.load())
+            Logf("TAKEOVER reverse gear: the game's screen (park camera) shows");
         return;
     }
     if (!g_reverse.load()) return;

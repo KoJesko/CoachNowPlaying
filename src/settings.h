@@ -36,6 +36,10 @@ struct Settings {
     // [screen] gps_takeover_hide: displays (meshes "indices:start:base", comma separated) that share the cab screen
     // texture but keep the game's own picture, e.g. the middle of a Volvo 9700's instrument cluster. Ctrl+Shift+F11.
     std::wstring gpsTakeoverHide;
+    // [screen] reverse_camera: vehicles (parts of the telemetry vehicle id, comma separated) whose own screen has a
+    // park/backup camera. Without a CarPlay mod, only these get the game's screen back while reversing; other vehicles
+    // keep the picture. Default: the ATS Road Trip cars with a camera.
+    std::string reverseCameraVehicles = "ford.f150_23,ford.bronco_24,dodge.challengr_23,ram.1500_25";
     std::wstring ini;               // full path of EtsNowPlaying.ini
 };
 

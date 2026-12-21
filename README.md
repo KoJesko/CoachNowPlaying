@@ -33,7 +33,8 @@ itself split off EtsNowPlaying 1.1.4. EtsNowPlaying 1.x redirected the GPS textu
 - **Lit like the rest of the dashboard.** With a CarPlay mod the picture is drawn by the game's own UI, like every other
   element of that screen, instead of being pushed into the GPS texture from outside.
 - **The backup camera keeps working.** When you reverse, the game shows its park camera page as usual. Without a mod
-  the plugin hands the screen back to the game while reverse is engaged.
+  the plugin hands the screen back to the game while reverse is engaged, on the vehicles that have a camera (the Road
+  Trip cars; see `reverse_camera`).
 - **ATS Road Trip cars**: F-150 2023, Bronco 2024, Challenger 2023 and RAM 1500 2025 get a music page and a now-playing bar
   on their own screens, cameras included.
 - A game update can at most stop the picture from showing; the normal GPS is never switched off.
@@ -143,6 +144,7 @@ Documents\Euro Truck Simulator 2\EtsNowPlaying\EtsNowPlaying.ini
 | Setting | Default | What it does |
 |---|---|---|
 | `[screen] gps_takeover` | `auto` | Without a CarPlay mod: put the picture on the game's cab screen. `auto` = until a CarPlay screen loads, `1` = always, `0` = never |
+| `[screen] reverse_camera` | the 4 Road Trip cars | Without a CarPlay mod: vehicles (parts of the vehicle id, comma separated) that get the game's screen back in reverse for their backup camera. Others keep the picture |
 | `[screen] auto_fit` | `1` | Without a CarPlay mod: fit the picture to each vehicle's display. `0` = off |
 | `[screen] flip_vertical` | `0` | Set `1` if the picture is upside down (1.x's old `1` is reset once on upgrade) |
 | `[media] app_filter` | `spotify` | Only show this app (part of its name). Empty = any player |

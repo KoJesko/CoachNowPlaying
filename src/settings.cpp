@@ -50,6 +50,9 @@ void LoadSettings(const std::wstring& dir) {
                 "flip_vertical=0\r\n"
                 "; Without a CarPlay mod: 1 = fit the picture to the shape of each vehicle's display. 0 = off. 2 = only measure and log.\r\n"
                 "auto_fit=1\r\n"
+                "; Without a CarPlay mod: vehicles whose screen shows a backup camera in reverse (parts of the vehicle id,\r\n"
+                "; comma separated). Only these get the game's screen back while reversing. Empty = never.\r\n"
+                "reverse_camera=ford.f150_23,ford.bronco_24,dodge.challengr_23,ram.1500_25\r\n"
                 "\r\n"
                 "[media]\r\n"
                 "; Only show media from apps whose name contains this text. Empty = any player.\r\n"
@@ -87,6 +90,7 @@ void LoadSettings(const std::wstring& dir) {
     EnsureKey(ini, L"screen", L"gps_takeover", L"auto");
     EnsureKey(ini, L"screen", L"flip_vertical", L"0");
     EnsureKey(ini, L"screen", L"auto_fit", L"1");
+    EnsureKey(ini, L"screen", L"reverse_camera", L"ford.f150_23,ford.bronco_24,dodge.challengr_23,ram.1500_25");
     EnsureKey(ini, L"media", L"app_filter", ETSNP_DEFAULT_APP_FILTER_W);
     EnsureKey(ini, L"radio", L"cover_lookup", L"1");
     EnsureKey(ini, L"radio", L"cover_mode", L"cover");
@@ -122,6 +126,15 @@ void LoadSettings(const std::wstring& dir) {
         wchar_t hide[512] = {};
         GetPrivateProfileStringW(L"screen", L"gps_takeover_hide", L"", hide, 512, ini.c_str());
         g_settings.gpsTakeoverHide = hide;
+    }
+    {
+        wchar_t cams[512] = {};
+        GetPrivateProfileStringW(L"screen", L"reverse_camera", L"ford.f150_23,ford.bronco_24,dodge.challengr_23,ram.1500_25", cams, 512, ini.c_str());
+        std::string c;
+        for (const wchar_t* p = cams; *p; ++p) {
+            if (*p < 128) c += static_cast<char>(tolower(static_cast<int>(*p)));
+        }
+        g_settings.reverseCameraVehicles = c;
     }
     g_settings.ini = ini;
     g_settings.autoFit = static_cast<int>(GetPrivateProfileIntW(L"screen", L"auto_fit", 1, ini.c_str()));

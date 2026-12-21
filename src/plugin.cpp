@@ -86,7 +86,8 @@ SCSAPI_VOID OnElectric(const scs_string_t, const scs_u32_t, const scs_value_t* c
 }
 
 // Gear as the dashboard shows it: negative = reverse. Without a CarPlay mod the game's own screen (park/backup camera)
-// is shown while reversing; with a mod the game handles that itself (park camera page, UI group 910/911).
+// is shown while reversing, on the vehicles listed in [screen] reverse_camera; with a mod the game handles that itself
+// (park camera page, UI group 910/911).
 SCSAPI_VOID OnGear(const scs_string_t, const scs_u32_t, const scs_value_t* const v, const scs_context_t) {
     ep::TakeoverSetReverse(v && v->type == SCS_VALUE_TYPE_s32 && v->value_s32.value < 0);
 }
@@ -96,13 +97,17 @@ SCSAPI_VOID OnConfiguration(const scs_event_t, const void* const info, const scs
     if (!c || !c->id) return;
     if (strcmp(c->id, SCS_TELEMETRY_CONFIG_truck) == 0) {
         // Only logged: which vehicle the diag.log belongs to (Road Trip car, truck, coach).
-        std::string ident;
+        std::string ident, id;
         for (const scs_named_value_t* a = c->attributes; a && a->name; ++a) {
-            if (a->value.type == SCS_VALUE_TYPE_string && a->value.value_string.value &&
-                (strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand_id) == 0 || strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_id) == 0))
-                ident += std::string(a->value.value_string.value) + " ";
+            if (a->value.type != SCS_VALUE_TYPE_string || !a->value.value_string.value) continue;
+            if (strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_brand_id) == 0) ident += std::string(a->value.value_string.value) + " ";
+            else if (strcmp(a->name, SCS_TELEMETRY_CONFIG_ATTRIBUTE_id) == 0) {
+                id = a->value.value_string.value;
+                ident += id + " ";
+            }
         }
         if (!ident.empty()) ep::Logf("VEHICLE %s", ident.c_str());
+        if (!id.empty()) ep::TakeoverSetVehicle(id);  // backup camera in reverse only where the screen has one
     } else if (strcmp(c->id, SCS_TELEMETRY_CONFIG_job) == 0) {
         std::string src, dst;
         float km = 0.0f;
