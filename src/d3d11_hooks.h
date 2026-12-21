@@ -23,8 +23,9 @@ bool TakeoverActive();
 // standard page or the cab screen takeover.
 float ScreenAspect();
 // Full-screen takeover (see [screen] takeover_fullscreen): true on the music and trip pages of such a vehicle once its
-// screen's render texture is known; the page is then drawn into the top-left w x h pixels of the texture, for a screen
-// of the given shape (width / height).
+// screen's render texture is known, and on the map page once the map can be drawn there too (shaders and fit ready);
+// the page is then drawn into the top-left w x h pixels of the texture, for a screen of the given shape (width /
+// height). The map page's frame is transparent but for the now-playing bar and clock.
 bool TakeoverFullscreen(float& aspect, int& w, int& h);
 // Telemetry gear: true while the vehicle is in reverse. The takeover then shows the game's own cab screen (with its
 // park/backup camera) and comes back a moment after reverse is left.

@@ -10,6 +10,7 @@
 
 #include <MinHook.h>
 #include <d3d11.h>
+#include <d3dcompiler.h>  // types only: D3DCompile is loaded at run time (FullscreenMapInit)
 #include <dxgi1_2.h>
 
 #include <algorithm>
@@ -963,7 +964,8 @@ bool OverlayHidden(ID3D11DeviceContext* ctx, UINT count, UINT start, INT base) {
 // one (OverlayHidden) does not work there: they are not plain quads inside the display. So on the music and trip pages
 // the renderer draws the page at the screen's real shape into the top-left of our texture, the size of that render
 // texture, and once the game has finished drawing there for the frame (it binds another target) that corner is copied
-// over the whole of it. The map page keeps the game's interface, and so does reverse (PassThroughForCamera).
+// over the whole of it. The map page is drawn there by a small shader pass instead (FullscreenMapPass): the game's map
+// fills the target and our bar goes on top. Reverse keeps the game's interface (PassThroughForCamera).
 std::atomic<float> g_fsAspect{0.0f};       // shape of the current vehicle's screen UI (width / height), 0 = not listed
 std::atomic<uint64_t> g_fsBestArea{0};    // the largest CarPlay display target seen for this vehicle (pixels); smaller
                                            // ones (the RAM 1500's phone next to its centre screen) are not covered
@@ -978,17 +980,373 @@ const void* g_fsCheckedKey = nullptr; // the render texture whose format was che
 bool g_fsCheckedOk = false;           // ... and whether ours can be copied into it
 const void* g_fsUploadedTo = nullptr; // our texture as last uploaded, and the size of the full-screen page in it
 int g_fsUploadedW = 0, g_fsUploadedH = 0;  // (0 = it holds a normal page or the map)
+int g_fsUploadedPage = kPageMusic;          // ... and which page that was (the map page's frame is only the bar)
 
 bool RgbaFamily(DXGI_FORMAT f) {
     return f == DXGI_FORMAT_R8G8B8A8_TYPELESS || f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
 }
 
-// The game draws into the display's render texture now and then moves on: copy the full-screen page over it.
+// ---- full-screen map page -------------------------------------------------------------------------------------------
+// A copy cannot do the map: the map is in the game's cab screen texture (g_gpsShown), the display shows only a window of
+// it (maybe turned or mirrored, see the fit), and it has to fill the display's render texture. So when the full-screen
+// copy would happen, one triangle covering that texture is drawn instead: it samples the game's map over the window the
+// display shows (cropped to the target's shape, not stretched) and puts the renderer's full-screen map frame on top of
+// it (transparent but for the now-playing bar and clock, premultiplied alpha). Only mip 0 is written, like the copy.
+// The shaders are compiled at run time (d3dcompiler_47.dll, Proton ships it); without them the map page keeps the
+// vehicle's interface as before. Render thread only, except g_fsMapState (read by the renderer, TakeoverFullscreen).
+std::atomic<int> g_fsMapState{0};  // 0 = not tried yet, 1 = ready, -1 = not available (the map page keeps the interface)
+ID3D11VertexShader* g_fsMapVs = nullptr;
+ID3D11PixelShader* g_fsMapPs = nullptr;
+ID3D11SamplerState* g_fsMapSampler = nullptr;
+ID3D11RasterizerState* g_fsMapRs = nullptr;
+ID3D11DepthStencilState* g_fsMapDss = nullptr;
+ID3D11Buffer* g_fsMapCb = nullptr;
+ID3D11RenderTargetView* g_fsMapRtv = nullptr;   // mip 0 of the display's render texture (the view holds a reference)
+const void* g_fsMapRtvTex = nullptr;            // ... that texture
+bool g_fsMapRtvSrgb = false;                    // ... the view encodes to sRGB on write
+ID3D11ShaderResourceView* g_fsMapOurSrv = nullptr;  // our texture, read as stored
+const void* g_fsMapOurSrvTex = nullptr;
+const void* g_fsMapLoggedKey = nullptr;  // the target the pass was last logged for
+float g_fsQuadW = 0.0f, g_fsQuadH = 0.0f; // size of the map's quad in the display's target (pixels), 0 = not known
+
+// Bytes in, bytes out: the full-screen copy moves the stored bytes, and so does this pass. A view of a texture typed
+// sRGB has to be sRGB itself; the shader then undoes the conversion (flags in the constant buffer).
+const char kFsMapShader[] = R"(
+cbuffer P : register(b0) {
+    float4 mapA;   // xy: map texture coordinate at the target's top-left corner, zw: change over the target's width
+    float4 mapB;   // xy: change over its height, zw: size of the target in our texture (0..1)
+    float4 flags;  // x: the map view decodes sRGB, y: the target view encodes sRGB
+};
+Texture2D mapTex : register(t0);
+Texture2D ourTex : register(t1);
+SamplerState smp : register(s0);
+struct V { float4 pos : SV_Position; float2 st : TEXCOORD0; };
+V vs(uint id : SV_VertexID) {
+    V o;
+    o.st = float2((id << 1) & 2, id & 2);
+    o.pos = float4(o.st * float2(2, -2) + float2(-1, 1), 0, 1);
+    return o;
+}
+float3 ToSrgb(float3 c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055; }
+float3 ToLinear(float3 c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+float4 ps(V i) : SV_Target {
+    float3 m = mapTex.SampleLevel(smp, mapA.xy + i.st.x * mapA.zw + i.st.y * mapB.xy, 0).rgb;
+    if (flags.x > 0.5) m = ToSrgb(saturate(m));
+    float4 o = ourTex.SampleLevel(smp, i.st * mapB.zw, 0);
+    float3 c = o.rgb + m * (1.0 - o.a);
+    if (flags.y > 0.5) c = ToLinear(saturate(c));
+    return float4(c, 1.0);
+}
+)";
+
+// Once, at the first draw of a listed vehicle's display: compile the shaders and make the fixed states.
+void FullscreenMapInit(ID3D11Device* dev) {
+    if (g_fsMapState.load(std::memory_order_relaxed) != 0) return;
+    g_fsMapState.store(-1, std::memory_order_relaxed);  // until everything below worked
+    HMODULE lib = LoadLibraryW(L"d3dcompiler_47.dll");
+    auto compile = lib ? reinterpret_cast<pD3DCompile>(GetProcAddress(lib, "D3DCompile")) : nullptr;
+    if (!compile) {
+        Logf("TAKEOVER fullscreen map: D3DCompile not available (d3dcompiler_47.dll %s), the map page keeps the vehicle's "
+             "interface", lib ? "has no D3DCompile" : "not found");
+        return;
+    }
+    ID3DBlob *vsCode = nullptr, *psCode = nullptr, *err = nullptr;
+    HRESULT hr = compile(kFsMapShader, sizeof kFsMapShader - 1, "fsmap", nullptr, nullptr, "vs", "vs_4_0", 0, 0, &vsCode, &err);
+    if (SUCCEEDED(hr)) {
+        if (err) err->Release();
+        err = nullptr;
+        hr = compile(kFsMapShader, sizeof kFsMapShader - 1, "fsmap", nullptr, nullptr, "ps", "ps_4_0", 0, 0, &psCode, &err);
+    }
+    if (FAILED(hr) || !vsCode || !psCode) {
+        Logf("TAKEOVER fullscreen map: shader compile failed 0x%08lx: %s; the map page keeps the vehicle's interface",
+             static_cast<unsigned long>(hr), err ? static_cast<const char*>(err->GetBufferPointer()) : "(no message)");
+        if (err) err->Release();
+        if (vsCode) vsCode->Release();
+        if (psCode) psCode->Release();
+        return;
+    }
+    if (err) err->Release();
+    hr = dev->CreateVertexShader(vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr, &g_fsMapVs);
+    if (SUCCEEDED(hr)) hr = dev->CreatePixelShader(psCode->GetBufferPointer(), psCode->GetBufferSize(), nullptr, &g_fsMapPs);
+    vsCode->Release();
+    psCode->Release();
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    if (SUCCEEDED(hr)) hr = dev->CreateSamplerState(&sd, &g_fsMapSampler);
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID;
+    rd.CullMode = D3D11_CULL_NONE;
+    rd.DepthClipEnable = TRUE;
+    if (SUCCEEDED(hr)) hr = dev->CreateRasterizerState(&rd, &g_fsMapRs);
+    D3D11_DEPTH_STENCIL_DESC dd{};  // all off
+    dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    dd.DepthFunc = D3D11_COMPARISON_ALWAYS;
+    if (SUCCEEDED(hr)) hr = dev->CreateDepthStencilState(&dd, &g_fsMapDss);
+    D3D11_BUFFER_DESC bd{};
+    bd.ByteWidth = 3 * 16;
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    if (SUCCEEDED(hr)) hr = dev->CreateBuffer(&bd, nullptr, &g_fsMapCb);
+    if (FAILED(hr)) {
+        Logf("TAKEOVER fullscreen map: shaders compiled but the device refused them or a state (0x%08lx); the map page keeps "
+             "the vehicle's interface", static_cast<unsigned long>(hr));
+        return;
+    }
+    g_fsMapState.store(1, std::memory_order_relaxed);
+    Logf("TAKEOVER fullscreen map: shaders compiled (d3dcompiler_47), the map page fills the screen once the fit is known");
+}
+
+// Everything the pass changes on the context, put back exactly as the game left it.
+struct FsMapSavedState {
+    static constexpr UINT kInst = 256;  // class instances: SCS does not use them, but they are kept like the rest
+    ID3D11InputLayout* layout = nullptr;
+    D3D11_PRIMITIVE_TOPOLOGY topo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11ClassInstance* vsInst[kInst] = {};
+    UINT vsN = kInst;
+    ID3D11GeometryShader* gs = nullptr;
+    ID3D11ClassInstance* gsInst[kInst] = {};
+    UINT gsN = kInst;
+    ID3D11HullShader* hs = nullptr;
+    ID3D11ClassInstance* hsInst[kInst] = {};
+    UINT hsN = kInst;
+    ID3D11DomainShader* ds = nullptr;
+    ID3D11ClassInstance* dsInst[kInst] = {};
+    UINT dsN = kInst;
+    ID3D11PixelShader* ps = nullptr;
+    ID3D11ClassInstance* psInst[kInst] = {};
+    UINT psN = kInst;
+    // All slots: binding the display's texture as a target unbinds its views from every slot it was read in.
+    ID3D11ShaderResourceView* psSrv[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT] = {};
+    ID3D11SamplerState* psSampler = nullptr;
+    ID3D11Buffer* psCb = nullptr;
+    ID3D11RasterizerState* rs = nullptr;
+    D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
+    UINT vpN = 0;
+    ID3D11BlendState* blend = nullptr;
+    FLOAT blendFactor[4] = {};
+    UINT sampleMask = 0xffffffff;
+    ID3D11DepthStencilState* dss = nullptr;
+    UINT stencilRef = 0;
+    ID3D11RenderTargetView* rtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+    ID3D11DepthStencilView* dsv = nullptr;
+
+    void Save(ID3D11DeviceContext* c) {
+        vsN = gsN = hsN = dsN = psN = kInst;  // in: room in the arrays, out: how many are bound
+        c->IAGetInputLayout(&layout);
+        c->IAGetPrimitiveTopology(&topo);
+        c->VSGetShader(&vs, vsInst, &vsN);
+        c->GSGetShader(&gs, gsInst, &gsN);
+        c->HSGetShader(&hs, hsInst, &hsN);
+        c->DSGetShader(&ds, dsInst, &dsN);
+        c->PSGetShader(&ps, psInst, &psN);
+        c->PSGetShaderResources(0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, psSrv);
+        c->PSGetSamplers(0, 1, &psSampler);
+        c->PSGetConstantBuffers(0, 1, &psCb);
+        c->RSGetState(&rs);
+        vpN = 0;
+        c->RSGetViewports(&vpN, nullptr);  // how many are bound
+        vpN = std::min<UINT>(vpN, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE);
+        if (vpN) c->RSGetViewports(&vpN, vp);
+        c->OMGetBlendState(&blend, blendFactor, &sampleMask);
+        c->OMGetDepthStencilState(&dss, &stencilRef);
+        c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtv, &dsv);
+    }
+    // Targets first: the game's own target may be a texture the pass read (its view is then unbound), and the views
+    // restored next may read the display's texture, which is no longer bound as a target by then.
+    void Restore(ID3D11DeviceContext* c) {
+        if (g_omSetRt) g_omSetRt(c, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtv, dsv);  // the original: no hook bookkeeping
+        else c->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtv, dsv);
+        c->OMSetDepthStencilState(dss, stencilRef);
+        c->OMSetBlendState(blend, blendFactor, sampleMask);
+        c->RSSetViewports(vpN, vpN ? vp : nullptr);
+        c->RSSetState(rs);
+        g_psSetSrv(c, 0, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT, psSrv);
+        c->PSSetConstantBuffers(0, 1, &psCb);
+        c->PSSetSamplers(0, 1, &psSampler);
+        c->PSSetShader(ps, psN ? psInst : nullptr, psN);
+        c->DSSetShader(ds, dsN ? dsInst : nullptr, dsN);
+        c->HSSetShader(hs, hsN ? hsInst : nullptr, hsN);
+        c->GSSetShader(gs, gsN ? gsInst : nullptr, gsN);
+        c->VSSetShader(vs, vsN ? vsInst : nullptr, vsN);
+        c->IASetPrimitiveTopology(topo);
+        c->IASetInputLayout(layout);
+    }
+    void Release() {
+        auto rel = [](auto*& p) {
+            if (p) p->Release();
+            p = nullptr;
+        };
+        rel(layout);
+        rel(vs);
+        rel(gs);
+        rel(hs);
+        rel(ds);
+        rel(ps);
+        for (UINT i = 0; i < vsN && i < kInst; ++i) rel(vsInst[i]);
+        for (UINT i = 0; i < gsN && i < kInst; ++i) rel(gsInst[i]);
+        for (UINT i = 0; i < hsN && i < kInst; ++i) rel(hsInst[i]);
+        for (UINT i = 0; i < dsN && i < kInst; ++i) rel(dsInst[i]);
+        for (UINT i = 0; i < psN && i < kInst; ++i) rel(psInst[i]);
+        for (auto*& s : psSrv) rel(s);
+        rel(psSampler);
+        rel(psCb);
+        rel(rs);
+        rel(blend);
+        rel(dss);
+        for (auto*& r : rtv) rel(r);
+        rel(dsv);
+    }
+};
+FsMapSavedState g_fsMapSaved;  // (large: kept out of the stack)
+
+// Draws the map page over the display's render texture (g_fsDest, description td). False if it could not this time.
+bool FullscreenMapPass(ID3D11DeviceContext* ctx, ID3D11Texture2D* ours, const D3D11_TEXTURE2D_DESC& td) {
+    if (g_fsMapState.load(std::memory_order_relaxed) != 1 || !g_psSetSrv) return false;
+    const ScreenFit fit = FitGet();
+    if (!fit.valid) return false;  // (the renderer goes back to the normal map page meanwhile)
+    ID3D11Texture2D* game = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        game = g_gpsShown;
+        if (game) game->AddRef();
+    }
+    if (!game) return false;
+    auto giveUp = [&](const char* why, HRESULT hr) {  // lasting: back to the map page with the vehicle's interface
+        Logf("TAKEOVER fullscreen map: %s (0x%08lx), the map page keeps the vehicle's interface", why,
+             static_cast<unsigned long>(hr));
+        g_fsMapState.store(-1, std::memory_order_relaxed);
+        game->Release();
+        return false;
+    };
+    D3D11_TEXTURE2D_DESC gd{}, od{};
+    game->GetDesc(&gd);
+    ours->GetDesc(&od);
+    if (!RgbaFamily(gd.Format) || gd.SampleDesc.Count != 1 || !(gd.BindFlags & D3D11_BIND_SHADER_RESOURCE) ||
+        td.ArraySize != 1 || !(td.BindFlags & D3D11_BIND_RENDER_TARGET))
+        return giveUp("the map texture or the display's target cannot be used", E_INVALIDARG);
+    ID3D11Device* dev = nullptr;
+    ctx->GetDevice(&dev);
+    if (!dev) {
+        game->Release();
+        return false;
+    }
+    HRESULT hr = S_OK;
+    if (g_fsMapRtvTex != g_fsDestKey || !g_fsMapRtv) {  // a new target (another vehicle): a view of its mip 0
+        if (g_fsMapRtv) g_fsMapRtv->Release();
+        g_fsMapRtv = nullptr;
+        g_fsMapRtvTex = nullptr;
+        D3D11_RENDER_TARGET_VIEW_DESC rd{};
+        g_fsMapRtvSrgb = td.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        rd.Format = g_fsMapRtvSrgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+        rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rd.Texture2D.MipSlice = 0;
+        hr = dev->CreateRenderTargetView(g_fsDest, &rd, &g_fsMapRtv);
+        if (SUCCEEDED(hr)) g_fsMapRtvTex = g_fsDestKey;
+    }
+    if (SUCCEEDED(hr) && (g_fsMapOurSrvTex != ours || !g_fsMapOurSrv)) {
+        if (g_fsMapOurSrv) g_fsMapOurSrv->Release();
+        g_fsMapOurSrv = nullptr;
+        g_fsMapOurSrvTex = nullptr;
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+        vd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;  // our texture is typeless
+        vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        vd.Texture2D.MipLevels = 1;
+        hr = g_createSrv(dev, ours, &vd, &g_fsMapOurSrv);  // the original: not taken for one of the game's views
+        if (SUCCEEDED(hr)) g_fsMapOurSrvTex = ours;
+    }
+    // The map's view is made for this pass only: a view holds a reference, and a texture only we hold is how the
+    // takeover sees that the game let go of its screen (OnlyWeHold).
+    ID3D11ShaderResourceView* mapSrv = nullptr;
+    const bool mapSrgb = gd.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    if (SUCCEEDED(hr)) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+        vd.Format = mapSrgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+        vd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        vd.Texture2D.MipLevels = 1;
+        hr = g_createSrv(dev, game, &vd, &mapSrv);
+    }
+    dev->Release();
+    if (FAILED(hr) || !g_fsMapRtv || !g_fsMapOurSrv || !mapSrv) {
+        if (mapSrv) mapSrv->Release();
+        return giveUp("could not make the views", hr);
+    }
+
+    // Which part of the game's texture goes where. The fit maps its layout canvas onto the window of the texture the
+    // display shows, the right way round; the canvas has the window's shape. That window, drawn as large as the target
+    // with its proportions kept, overfills the target in one direction: the middle part of the canvas is used.
+    // The target's pixels are not square on the real screen, but the game's quad lives in the same pixels, so the
+    // quad's size there gives the proportions without knowing the screen's real shape.
+    const double cw = fit.canvasW, ch = fit.canvasH;
+    const bool quadKnown = g_fsQuadW > 1.0f && g_fsQuadH > 1.0f;
+    const double rw = quadKnown ? td.Width / static_cast<double>(g_fsQuadW) : td.Width / cw;  // (without the quad: the
+    const double rh = quadKnown ? td.Height / static_cast<double>(g_fsQuadH) : td.Height / ch; //  canvas is in its pixels)
+    const double k = std::max(rw, rh);
+    const double visW = cw * rw / k, visH = ch * rh / k;
+    const double cx0 = (cw - visW) / 2.0, cy0 = (ch - visH) / 2.0;
+    auto uvAt = [&](double s, double t, float& u, float& v) {
+        const double* m = fit.canvasToTexel;
+        const double x = cx0 + s * visW, y = cy0 + t * visH;
+        u = static_cast<float>((m[0] * x + m[2] * y + m[4]) / kScreenWidth);
+        v = static_cast<float>((m[1] * x + m[3] * y + m[5]) / kScreenHeight);
+    };
+    float u0, v0, u1, v1, u2, v2;
+    uvAt(0, 0, u0, v0);
+    uvAt(1, 0, u1, v1);
+    uvAt(0, 1, u2, v2);
+    const float cb[12] = {u0, v0, u1 - u0, v1 - v0, u2 - u0, v2 - v0,
+                          static_cast<float>(td.Width) / static_cast<float>(od.Width),
+                          static_cast<float>(td.Height) / static_cast<float>(od.Height),
+                          mapSrgb ? 1.0f : 0.0f, g_fsMapRtvSrgb ? 1.0f : 0.0f, 0.0f, 0.0f};
+    ctx->UpdateSubresource(g_fsMapCb, 0, nullptr, cb, 0, 0);
+    if (g_fsMapLoggedKey != g_fsDestKey) {
+        g_fsMapLoggedKey = g_fsDestKey;
+        Logf("TAKEOVER fullscreen map: target %ux%u fmt %u mips %u%s | map texture %ux%u fmt %u%s | quad in the target %s "
+             "%.0fx%.0f | canvas %.0fx%.0f, used %.0fx%.0f at %.0f,%.0f | texture window: top-left %.3f,%.3f top-right "
+             "%.3f,%.3f bottom-left %.3f,%.3f%s",
+             td.Width, td.Height, static_cast<unsigned>(td.Format), td.MipLevels, g_fsMapRtvSrgb ? " (sRGB)" : "", gd.Width,
+             gd.Height, static_cast<unsigned>(gd.Format), mapSrgb ? " (sRGB)" : "", quadKnown ? "" : "not known, assumed",
+             quadKnown ? g_fsQuadW : cw, quadKnown ? g_fsQuadH : ch, cw, ch, visW, visH, cx0, cy0, u0, v0, u1, v1, u2, v2,
+             TakeoverFlip() ? " | second texture of its pair" : "");
+    }
+
+    g_fsMapSaved.Save(ctx);
+    ID3D11RenderTargetView* rtv = g_fsMapRtv;
+    if (g_omSetRt) g_omSetRt(ctx, 1, &rtv, nullptr);  // first: the map texture may be the game's target right now
+    else ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    ctx->OMSetDepthStencilState(g_fsMapDss, 0);
+    ctx->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    const D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(td.Width), static_cast<float>(td.Height), 0.0f, 1.0f};
+    ctx->RSSetViewports(1, &vp);
+    ctx->RSSetState(g_fsMapRs);
+    ID3D11ShaderResourceView* srvs[2] = {mapSrv, g_fsMapOurSrv};
+    g_psSetSrv(ctx, 0, 2, srvs);  // the original: no swap of the game's views
+    ctx->PSSetSamplers(0, 1, &g_fsMapSampler);
+    ctx->PSSetConstantBuffers(0, 1, &g_fsMapCb);
+    ctx->IASetInputLayout(nullptr);  // the vertices come from SV_VertexID
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(g_fsMapVs, nullptr, 0);
+    ctx->GSSetShader(nullptr, nullptr, 0);
+    ctx->HSSetShader(nullptr, nullptr, 0);
+    ctx->DSSetShader(nullptr, nullptr, 0);
+    ctx->PSSetShader(g_fsMapPs, nullptr, 0);
+    ctx->Draw(3, 0);  // not hooked (only the indexed draws are)
+    g_fsMapSaved.Restore(ctx);
+    g_fsMapSaved.Release();
+    mapSrv->Release();
+    game->Release();
+    return true;
+}
+
+// The game draws into the display's render texture now and then moves on: copy the full-screen page over it (the map
+// page: draw it there, FullscreenMapPass).
 void FullscreenCopy(ID3D11DeviceContext* ctx) {
     g_fsPending = false;
-    if (!g_fsDest || PassThroughForCamera() || !g_takeover.load(std::memory_order_relaxed) ||
-        g_page.load(std::memory_order_relaxed) == kPageMap)
-        return;
+    if (!g_fsDest || PassThroughForCamera() || !g_takeover.load(std::memory_order_relaxed)) return;
+    const bool map = g_page.load(std::memory_order_relaxed) == kPageMap;
     ID3D11Texture2D* ours = nullptr;
     {
         std::lock_guard<std::mutex> lock(g_screenMx);
@@ -999,7 +1357,22 @@ void FullscreenCopy(ID3D11DeviceContext* ctx) {
     D3D11_TEXTURE2D_DESC td{};
     g_fsDest->GetDesc(&td);
     // Only what the renderer drew for exactly this target: a normal page or the map would come out as a cut-off corner.
-    if (ours == g_fsUploadedTo && g_fsUploadedW == static_cast<int>(td.Width) && g_fsUploadedH == static_cast<int>(td.Height)) {
+    // The page must be the one shown, too: for a moment after a page change our texture still holds the previous one
+    // (the map's frame copied as it is would be a black screen with the bar, a music page drawn as the map would hide it).
+    if (ours == g_fsUploadedTo && g_fsUploadedW == static_cast<int>(td.Width) && g_fsUploadedH == static_cast<int>(td.Height) &&
+        (g_fsUploadedPage == kPageMap) == map) {
+        if (map) {
+            if (FullscreenMapPass(ctx, ours, td)) {
+                g_fsCopied = true;
+                static bool logged = false;
+                if (!logged) {
+                    logged = true;
+                    Logf("TAKEOVER fullscreen map: first map page drawn over the display's target (%ux%u)", td.Width, td.Height);
+                }
+            }
+            ours->Release();
+            return;
+        }
         D3D11_BOX box{0, 0, 0, td.Width, td.Height, 1};
         ctx->CopySubresourceRegion(g_fsDest, 0, 0, 0, 0, ours, 0, &box);
         g_fsCopied = true;
@@ -1054,12 +1427,36 @@ void FullscreenArm(ID3D11DeviceContext* ctx) {
         Logf("TAKEOVER fullscreen: display target %ux%u fmt %u samples %u mips %u usage %u bind 0x%x, ours %ux%u fmt %u: %s",
              td.Width, td.Height, static_cast<unsigned>(td.Format), td.SampleDesc.Count, td.MipLevels,
              static_cast<unsigned>(td.Usage), td.BindFlags, od.Width, od.Height, static_cast<unsigned>(od.Format),
-             g_fsCheckedOk ? "the music and trip pages cover it" : !fits ? "larger than ours, not covered" : "format not supported, not covered");
+             g_fsCheckedOk ? "the pages cover it" : !fits ? "larger than ours, not covered" : "format not supported, not covered");
     }
     g_fsUnsupported.store(!g_fsCheckedOk, std::memory_order_relaxed);
     if (!g_fsCheckedOk) {
         t->Release();
         return;
+    }
+    if (g_fsMapState.load(std::memory_order_relaxed) == 0) {
+        ID3D11Device* dev = nullptr;
+        ctx->GetDevice(&dev);
+        if (dev) {
+            FullscreenMapInit(dev);
+            dev->Release();
+        }
+    }
+    // The map's quad in this target (ScreenDrawHidden has just read it for this draw): its proportions there.
+    if (g_carplayRectOk && g_carplayRect.x1 > g_carplayRect.x0 && g_carplayRect.y1 > g_carplayRect.y0) {
+        const QuadLayout ql = FitQuadLayout();
+        float qw = static_cast<float>(g_carplayRect.x1 - g_carplayRect.x0), qh = static_cast<float>(g_carplayRect.y1 - g_carplayRect.y0);
+        if (ql.ndc) {  // -1..1 x 1000 across the viewport
+            D3D11_VIEWPORT vp{};
+            UINT nvp = 1;
+            ctx->RSGetViewports(&nvp, &vp);
+            qw = nvp ? qw / 2000.0f * vp.Width : 0.0f;
+            qh = nvp ? qh / 2000.0f * vp.Height : 0.0f;
+        }
+        g_fsQuadW = qw;
+        g_fsQuadH = qh;
+    } else if (key != g_fsDestKey) {
+        g_fsQuadW = g_fsQuadH = 0.0f;  // another target, its quad not known yet
     }
     if (g_fsDest != t) {  // first draw of the frame (or a second display target): copy into the previous one first
         if (g_fsPending) FullscreenCopy(ctx);
@@ -1519,7 +1916,9 @@ void ToRgba(const uint8_t* src, uint8_t* dst, size_t pixels) {
 }
 
 void UploadTakeoverFrame(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const FrameView& frame) {
-    if (frame.page == kPageMap) {  // only the bar; the map itself is copied from the game's texture at draw time
+    // Only the bar; the map itself is copied from the game's texture at draw time. (A full-screen map page goes in whole,
+    // like the other pages: FullscreenMapPass puts it over the map.)
+    if (frame.page == kPageMap && frame.fsW == 0) {
         static int logged = 0;
         if (logged < 5) {
             ++logged;
@@ -1564,11 +1963,15 @@ void UploadTakeoverFrame(ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const F
     g_fsUploadedTo = tex;  // what the full-screen copy may take from it (FullscreenCopy)
     g_fsUploadedW = frame.fsW;
     g_fsUploadedH = frame.fsH;
+    g_fsUploadedPage = frame.page;
 }
 
 // Map page: right before the display draws, our texture becomes the game's map of this frame plus the bar.
 void ComposeMapPage(ID3D11DeviceContext* ctx) {
     if (g_compositeFrame == g_frameNo) return;
+    // Full-screen map page: our texture holds the bar for the display's target, which gets the map from the game's
+    // texture itself (FullscreenMapPass).
+    if (g_fsUploadedW > 0 && g_fsUploadedPage == kPageMap) return;
     g_compositeFrame = g_frameNo;
     ID3D11Texture2D *ours = nullptr, *game = nullptr;
     {
@@ -2399,14 +2802,17 @@ void TakeoverSetVehicle(const std::string& vehicleId, const std::string& unit) {
     if (g_fsAspect.exchange(aspect) != aspect) {
         g_fsTarget = 0;  // learned again from this vehicle's display (FullscreenArm)
         g_fsUnsupported = false;
-        if (aspect > 0.0f) Logf("TAKEOVER vehicle '%s': full-screen music and trip pages, screen shape %.3f", vehicleId.c_str(), aspect);
+        if (aspect > 0.0f) Logf("TAKEOVER vehicle '%s': full-screen pages, screen shape %.3f", vehicleId.c_str(), aspect);
     }
 }
 
 bool TakeoverFullscreen(float& aspect, int& w, int& h) {
     const float a = g_fsAspect.load(std::memory_order_relaxed);
     if (a <= 0.0f || !g_takeover.load(std::memory_order_relaxed) || g_fsUnsupported.load(std::memory_order_relaxed)) return false;
-    if (g_page.load(std::memory_order_relaxed) == kPageMap) return false;
+    // The map page only with the shaders that draw it, and once the fit knows which part of the game's texture is the
+    // map; until then it is the game's map page with the vehicle's interface.
+    if (g_page.load(std::memory_order_relaxed) == kPageMap && (g_fsMapState.load(std::memory_order_relaxed) != 1 || !FitGet().valid))
+        return false;
     const uint32_t t = g_fsTarget.load(std::memory_order_relaxed);
     const int tw = static_cast<int>(t >> 16), th = static_cast<int>(t & 0xffff);
     if (tw < 64 || th < 64 || tw > static_cast<int>(kScreenWidth) || th > static_cast<int>(kScreenHeight)) return false;

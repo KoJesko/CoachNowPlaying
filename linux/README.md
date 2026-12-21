@@ -106,8 +106,11 @@ shows its camera for as long as it wants. Other vehicles keep the picture. With 
 **Full screen:** without a mod the Road Trip cars draw their own interface (Ford SYNC menus, top bar, tabs) over the
 cab screen picture. On the vehicles in `[screen] takeover_fullscreen` (by default the same four, with the size of their
 screen's UI) the music and trip pages are copied over the whole screen after the game drew it, so that interface is
-hidden; the map page keeps it, and reverse still shows the camera. `diag.log` says what happened in its
-`TAKEOVER fullscreen:` lines.
+hidden. The map page becomes a generic one: a small shader pass draws the game's map over the whole screen (cropped to
+its shape, not stretched) with the now-playing bar on top, or a small clock when nothing plays. Its shaders are
+compiled at run time with Proton's `d3dcompiler_47.dll`; if that fails, or until the plugin has measured which part of
+the game's texture the screen shows, the map page keeps the vehicle's interface. Reverse still shows the camera.
+`diag.log` says what happened in its `TAKEOVER fullscreen:` and `TAKEOVER fullscreen map:` lines.
 
 ## Where the code lives
 

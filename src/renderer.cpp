@@ -781,9 +781,12 @@ void Renderer::DrawTrip() {
 }
 
 // Map page (GPS takeover): the game's map stays, only this bar along the bottom is ours. It is opaque (it replaces the
-// map's pixels there) and its rectangle in texture pixels goes with the frame.
+// map's pixels there) and its rectangle in texture pixels goes with the frame. On a full-screen map page (fs_) the
+// whole frame goes over the map with its transparency, and with nothing playing a small clock stays in the corner, as
+// the vehicle's own top bar with the time is gone.
 void Renderer::DrawMapBar(const RadioSnapshot* radio, const MediaSnapshot* media) {
     bar_[0] = bar_[1] = bar_[2] = bar_[3] = 0;
+    const bool clockOnly = !media && !radio && fs_[0] > 0;
     std::wstring line1, line2;
     if (media) {
         SetCover(media->cover, media->coverSerial);
@@ -795,13 +798,14 @@ void Renderer::DrawMapBar(const RadioSnapshot* radio, const MediaSnapshot* media
         line1 = song.empty() ? ToWide(radio->stationName.empty() ? radio->icyName : radio->stationName) : song;
         line2 = artist.empty() ? ToWide(radio->stationName) : artist;
         SetCover(nullptr, 1ull << 60);
-    } else {
+    } else if (!clockOnly) {
         return;  // nothing playing: the plain map
     }
     // A floating "glass" pill above the bottom edge: the map shows around its rounded corners and below it, so the edge of
     // the screen (on some trucks the game's own black band) no longer meets the bar. The map behind it is on the GPU, so
     // the glass is drawn as a frosted gradient with a light rim rather than a real blur.
-    const float m = 14, h = 78, x0 = m, x1 = canvasW_ - m, y1 = canvasH_ - m, y0 = y1 - h, rad = 24;
+    const float m = 14, h = clockOnly ? 56.0f : 78.0f, x1 = canvasW_ - m, x0 = clockOnly ? x1 - 132 : m, y1 = canvasH_ - m,
+                y0 = y1 - h, rad = clockOnly ? 20.0f : 24.0f;
     const D2D1_ROUNDED_RECT pill = D2D1::RoundedRect(D2D1::RectF(x0, y0, x1, y1), rad, rad);
     rt_->SetTransform(uiTransform_);
     {
@@ -827,15 +831,20 @@ void Renderer::DrawMapBar(const RadioSnapshot* radio, const MediaSnapshot* media
             rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0 + 1, y0 + 1, x1 - 1, y1 - 1), rad - 1, rad - 1), rb.Get(), 2.0f);
         }
     }
-    float tx = x0 + 22;
-    if (media && cover_) {
-        DrawCover(x0 + 11, y0 + 9, 60);
-        tx = x0 + 86;
+    if (clockOnly) {
+        Text(Clock(), x0, y0 + 9, x1 - x0, 38, 26, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.85f), false,
+             DWRITE_TEXT_ALIGNMENT_CENTER);
+    } else {
+        float tx = x0 + 22;
+        if (media && cover_) {
+            DrawCover(x0 + 11, y0 + 9, 60);
+            tx = x0 + 86;
+        }
+        Text(line1, tx, y0 + 8, x1 - tx - 150, 38, 28, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
+        Text(line2, tx, y0 + 42, x1 - tx - 150, 30, 20, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.75f));
+        Text(Clock(), x1 - 150, y0 + 20, 128, 38, 26, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.85f), false,
+             DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
-    Text(line1, tx, y0 + 8, x1 - tx - 150, 38, 28, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
-    Text(line2, tx, y0 + 42, x1 - tx - 150, 30, 20, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.75f));
-    Text(Clock(), x1 - 150, y0 + 20, 128, 38, 26, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.85f), false,
-         DWRITE_TEXT_ALIGNMENT_TRAILING);
     rt_->SetTransform(drawTransform_);
     // The bar's rectangle in texture pixels (the transform may rotate or mirror it).
     float xs[4], ys[4];
@@ -885,13 +894,13 @@ void Renderer::Frame(double t) {
 
     rt_->BeginDraw();
     page_ = TakeoverActive() ? TakeoverPage() : kPageMusic;
-    // Full-screen takeover (Road Trip cars without a mod, music and trip pages): the page is drawn at the screen's real
-    // shape into the top-left of the texture, the size of the display's render texture, and copied over that whole
-    // texture on the GPU, the vehicle's own interface included. The fit (which places the page inside the game's quad)
-    // does not apply then.
+    // Full-screen takeover (Road Trip cars without a mod): the page is drawn at the screen's real shape into the
+    // top-left of the texture, the size of the display's render texture, and copied over that whole texture on the GPU,
+    // the vehicle's own interface included (the map page: drawn over the game's map there). The fit (which places the
+    // page inside the game's quad) does not apply then.
     float fsAspect = 0.0f;
     int fsW = 0, fsH = 0;
-    const bool full = page_ != kPageMap && TakeoverFullscreen(fsAspect, fsW, fsH);
+    const bool full = TakeoverFullscreen(fsAspect, fsW, fsH);
     fs_[0] = full ? fsW : 0;
     fs_[1] = full ? fsH : 0;
     areaW_ = full ? static_cast<float>(fsW) : static_cast<float>(kScreenWidth);
