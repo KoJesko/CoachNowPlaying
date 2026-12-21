@@ -7,7 +7,7 @@ textures (/material/ui/cpc_np/*.dds, recognised by their unusual sizes). This sc
 the game's own files on this computer: it reads each Road Trip car's screen layout (ui/dashboard/*_gps*.sii) from
 dlc_rt_ford.scs / dlc_rt_dodge.scs and only ADDS elements to it:
 
-  * map page (UI group id 100): the now-playing bar along the bottom of the map (transparent while nothing plays);
+  * map page (UI group id 100): the now-playing dock on the screen's bottom bar, full width (transparent while nothing plays);
   * one page becomes the music page (group 300 where the car has four pages, else 200): the plugin's picture (np.dds,
     or nptall.dds on a tall screen), transparent until the plugin draws on it. While reversing in one of these cars the
     plugin leaves it transparent, so the camera page shows.
@@ -46,13 +46,14 @@ VEHICLES = {
 
 # The plugin's placeholders: BC3, one mip, 1996 high, told apart by their width (see src/eta_screen.cpp and
 # src/screen_assets.h). Same folder and names as the ETS2 CarPlay mods, so one plugin works with all of them.
-PLACEHOLDERS = {"np": 60, "nowbar": 36, "nptall": 100}  # nptall: music page on a tall (portrait) screen
+PLACEHOLDERS = {"np": 60, "nptall": 100, "dock": 108, "docktall": 116}  # *tall: for a tall (portrait) screen
 PH_HEIGHT = 1996
 PH_DIR = "/material/ui/cpc_np"
 
 MUSIC_ASPECT = 800 / 480    # the plugin draws its music page on an 800 x 480 canvas
 MUSIC_TALL_ASPECT = 600 / 800  # ... and on 600 x 800 for nptall (RAM 1500: its screen is taller than wide)
-NOWBAR_ASPECT = 756 / 104   # like the coach mod's bar (texture 768 x 96)
+DOCK_ASPECT = 1344 / 96      # the now-playing dock: the plugin's texture is 1344 x 96 ...
+DOCK_TALL_ASPECT = 768 / 108  # ... and 768 x 108 on a tall screen
 
 
 
@@ -208,6 +209,23 @@ def is_widget(rect, area):
     return xr > l and xl < r and xb < (t + b) / 2 and xt > b
 
 
+def dock_rect(area, widgets, aspect, gap=6, touch=8):
+    """The dock: flush on the bottom edge of `area`, as wide as it can be. A widget in the dock's band (more than
+    `touch` units into it) ends the dock before it - from the right if it sits right of the middle, else from the
+    left. The height follows the width (the texture's aspect), so this settles in a few rounds."""
+    l, r, t, b = area
+    for _ in range(4):
+        h = (r - l) / aspect
+        for wl, wr, wt, wb in widgets:
+            if wr > l and wl < r and wb < b + h and wt > b + touch:
+                if (wl + wr) / 2 > (l + r) / 2:
+                    r = min(r, wl - gap)
+                else:
+                    l = max(l, wr + gap)
+    h = (r - l) / aspect
+    return (l, r, b + h, b)
+
+
 def patch_screen(text, path):
     u = validate(text, path)
     pages = {x["id"]: n for n, x in u.items() if x["kind"] == "ui::group" and x["id"] in ("100", "200", "300", "400")}
@@ -229,40 +247,28 @@ def patch_screen(text, path):
         layers = [x["layer"] for x in u.values() if x["parent"] == page]
         return max([int(v) for v in layers if v and v.lstrip("-").isdigit()] + [0])
 
-    # now-playing bar: along the bottom of the map, above everything on that page, and above the small widgets the
-    # screen shows there (the RAM 1500's speed limit sits in the bottom right corner of its map)
-    l, r, t, b = area
-    w = (r - l) * (0.72 if (r - l) > (t - b) else 0.92)
-    h = w / NOWBAR_ASPECT
-    y0 = b + (t - b) * 0.04
-    bar = ((l + r - w) / 2, (l + r + w) / 2, y0 + h, y0)
+    # now-playing dock: on the screen's own bottom bar, the full width of the map, ending before the small widgets
+    # there (the RAM 1500's speed limit sits in the bottom right corner of its map); above everything on that page
+    tall = (area[2] - area[3]) > (area[1] - area[0])
     widgets = [x["rect"] for x in u.values()
                if x["rect"] and (x["parent"] == map_page or ids.get(x["parent"]) == "950")
                and "bare_map.mat" not in x["text"] and is_widget(x["rect"], area)]
-    moved = True
-    while moved:
-        moved = False
-        for wl, wr, wt, wb in widgets:
-            if wl < bar[1] and wr > bar[0] and wb < bar[2] and wt > bar[3]:  # overlaps: put the bar just above it
-                y0 = wt + (t - b) * 0.015
-                bar = (bar[0], bar[1], y0 + h, y0)
-                moved = True
+    bar = dock_rect(area, widgets, DOCK_TALL_ASPECT if tall else DOCK_ASPECT)
     layer_map = top(map_page) + 1
-    new = [element(".etsnp.nowbar", map_page, layer_map, bar,
-                   f"<img src={PH_DIR}/nowbar.mat xscale=stretch yscale=stretch>")]
+    new = [element(".etsnp.dock", map_page, layer_map, bar,
+                   f"<img src={PH_DIR}/{'docktall' if tall else 'dock'}.mat xscale=stretch yscale=stretch>")]
 
     # music page: the plugin's picture, just above the page's own background. A tall screen gets the tall placeholder,
     # which the plugin draws in portrait. Nothing opaque of ours goes there: the page background sits right below the
     # park camera's layers (groups 910/911, shown over the page while reversing) on most cars and layers count across
     # groups, so the picture is above the camera. While reversing the plugin leaves the placeholder transparent instead.
-    tall = (area[2] - area[3]) > (area[1] - area[0])
     pic = fit(area, MUSIC_TALL_ASPECT if tall else MUSIC_ASPECT)
     cam = [int(x["layer"]) for x in u.values()
            if ids.get(x["parent"]) in ("910", "911") and x["layer"] and x["layer"].lstrip("-").isdigit()]
     lay = [top(music_page) + 1]
     new += [element(".etsnp.np", music_page, lay[0], pic,
                     f"<img src={PH_DIR}/{'nptall' if tall else 'np'}.mat xscale=stretch yscale=stretch>")]
-    text = add_children(text, map_page, [".etsnp.nowbar"])
+    text = add_children(text, map_page, [".etsnp.dock"])
     text = add_children(text, music_page, [".etsnp.np"])
     end = text.rstrip().rfind("}")  # the SiiNunit's own closing brace
     text = text[:end] + "".join(new) + text[end:]

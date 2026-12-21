@@ -50,7 +50,8 @@ struct Field {
     const wchar_t* face;
     int weight;
     int kind;          // 0 = ETA, 1 = LIMIT, 2 = NOW PLAYING bar, 4 = boot animation, 5 = off marker,
-                       // 7 = next stop name, 8 = arrival next stop, 9 = arrival final stop, 10 = music card (iOS 26 map page)
+                       // 7 = next stop name, 8 = arrival next stop, 9 = arrival final stop, 10 = music card (iOS 26 map page),
+                       // 11 = now-playing dock (Road Trip screens mod)
 
     ID3D11Texture2D* placeholder = nullptr;
     ID3D11Texture2D* tex = nullptr;
@@ -66,7 +67,7 @@ struct Field {
 // Colours match the mod: card 0xFF1A1E26, text 0xFFE4E7EC, sign digits 0xFF101215.
 // EtsNowPlaying: the coach-only fields of CoachNowPlaying (passenger TV 1024x760, number plate 12, next bus stop 76)
 // are left out; their placeholders, if a coach mod is loaded, simply stay transparent.
-constexpr int kFieldCount = 8;
+constexpr int kFieldCount = 10;
 Field g_fields[kFieldCount] = {
     {"ETA", 52, 1996, 256, 96, true, RGB(0x1A, 0x1E, 0x26), RGB(0xE4, 0xE7, 0xEC), 84, false, L"Segoe UI Semibold", FW_SEMIBOLD, 0},
     {"LIMIT", 44, 1996, 128, 128, false, RGB(0, 0, 0), RGB(0x10, 0x12, 0x15), 54, true, L"Arial", FW_BOLD, 1},
@@ -77,6 +78,10 @@ Field g_fields[kFieldCount] = {
     {"STOP", 68, 1996, 512, 64, false, RGB(0, 0, 0), RGB(0xFF, 0xFF, 0xFF), 46, false, L"Segoe UI Semibold", FW_SEMIBOLD, 7},
     {"ETAFINAL", 84, 1996, 256, 96, false, RGB(0, 0, 0), RGB(0xFF, 0xFF, 0xFF), 84, false, L"Segoe UI Semibold", FW_SEMIBOLD, 9},
     {"MUSICCARD", 92, 1996, 320, 576, false, RGB(0, 0, 0), RGB(0xFF, 0xFF, 0xFF), 0, false, L"Segoe UI Semibold", FW_SEMIBOLD, 10},
+    // Road Trip screens mod: the now-playing bar as a dock on the screen's own bottom bar, full width. Two shapes, as the
+    // game stretches the texture onto the element: wide screens (14:1) and tall ones such as the RAM 1500 (7:1).
+    {"DOCK", 108, 1996, 1344, 96, true, RGB(0x10, 0x14, 0x1B), RGB(0xEE, 0xF0, 0xF4), 0, false, L"Segoe UI Semibold", FW_SEMIBOLD, 11},
+    {"DOCKTALL", 116, 1996, 768, 108, true, RGB(0x10, 0x14, 0x1B), RGB(0xEE, 0xF0, 0xF4), 0, false, L"Segoe UI Semibold", FW_SEMIBOLD, 11},
 };
 constexpr int kBootField = 3;  // index of "BOOT" above
 
@@ -442,6 +447,72 @@ std::vector<uint8_t> DrawNowBar(const Field& f, const NowInfo& n) {
 }
 
 
+// Now-playing dock (Road Trip screens mod): a flat strip that continues the screen's own dock - square edges, a fine
+// line along the top, the cover on the left and title / artist next to it. Sizes follow the texture's height, so the
+// wide (1344x96) and the tall-screen (768x108) dock look alike. Transparent while nothing plays.
+std::vector<uint8_t> DrawDock(const Field& f, const NowInfo& n) {
+    std::vector<uint8_t> out(static_cast<size_t>(f.w) * f.h * 4, 0);
+    if (!n.visible) return out;
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return out;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = static_cast<LONG>(f.w);
+    bi.bmiHeader.biHeight = -static_cast<LONG>(f.h);
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp || !bits) {
+        DeleteDC(dc);
+        return out;
+    }
+    HGDIOBJ oldBmp = SelectObject(dc, bmp);
+    const LONG W = static_cast<LONG>(f.w), H = static_cast<LONG>(f.h);
+    RECT all{0, 0, W, H};
+    HBRUSH bg = CreateSolidBrush(f.bg);
+    FillRect(dc, &all, bg);
+    DeleteObject(bg);
+    RECT line{0, 0, W, 2};
+    HBRUSH lineBrush = CreateSolidBrush(RGB(0x2E, 0x36, 0x44));
+    FillRect(dc, &line, lineBrush);
+    DeleteObject(lineBrush);
+    GdiFlush();
+
+    const int pad = static_cast<int>(H / 8);
+    const int pic = static_cast<int>(H) - 2 * pad;
+    int textX = 2 * pad;
+    if (n.picture) {
+        BlitPicture(n.picture, static_cast<uint8_t*>(bits), f.w, 2 * pad, pad + 1, static_cast<UINT>(pic));
+        textX = 2 * pad + pic + 2 * pad;
+    }
+    SetBkMode(dc, TRANSPARENT);
+    HFONT big = CreateFontW(-static_cast<int>(H * 0.36), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI Semibold");
+    HFONT smallFont = CreateFontW(-static_cast<int>(H * 0.27), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                  OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    RECT r1{textX, pad, W - 2 * pad, H / 2 + 2};
+    RECT r2{textX, H / 2 + 2, W - 2 * pad, H - pad};
+    HGDIOBJ oldFont = SelectObject(dc, big);
+    SetTextColor(dc, f.fg);
+    DrawTextW(dc, n.title.c_str(), -1, &r1, DT_LEFT | DT_BOTTOM | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, smallFont);
+    SetTextColor(dc, RGB(0x8E, 0x97, 0xA8));
+    DrawTextW(dc, n.sub.c_str(), -1, &r2, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, oldFont);
+    DeleteObject(big);
+    DeleteObject(smallFont);
+    GdiFlush();
+    memcpy(out.data(), bits, out.size());
+    for (size_t i = 3; i < out.size(); i += 4) out[i] = 255;  // GDI leaves alpha at 0: the dock is opaque
+    SelectObject(dc, oldBmp);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    return out;
+}
+
+
 // Music card of the iOS 26 map page (320 x 576, transparent): big cover on top, title and artist / station below.
 // Radio off: fully transparent - the UI's own placeholder (note symbol) shows. Radio on without a picture: a coloured
 // square with a note covers that placeholder.
@@ -760,7 +831,7 @@ void EtaUpload() {
         if (f.kind == 0 || f.kind == 9) EtaText(main, suffix);
         else if (f.kind == 1) LimitText(main);
         else if (f.kind == 7) StopText(main);
-        if (f.kind == 2 || f.kind == 10) {
+        if (f.kind == 2 || f.kind == 10 || f.kind == 11) {
             now = GetNow();
             key = now.key;
         } else if (f.kind == 4) {
@@ -805,6 +876,7 @@ void EtaUpload() {
                 case 5: draw = [fp] { return std::vector<uint8_t>(static_cast<size_t>(fp->w) * fp->h * 4, 0); }; break;
                 case 4: draw = [fp, bt] { return BootDraw(fp->w, fp->h, bt); }; break;
                 case 2: draw = [fp, now] { return DrawNowBar(*fp, now); }; break;
+                case 11: draw = [fp, now] { return DrawDock(*fp, now); }; break;
                 case 10: draw = [fp, now] { return DrawMusicCard(*fp, now); }; break;
                 case 1: draw = [fp, main] { return DrawSign(*fp, main); }; break;
                 default: draw = [fp, main, suffix] { return Draw(*fp, main, suffix); }; break;
