@@ -3,33 +3,61 @@
 #   ./linux/install.sh                      build (if possible), install the DLL into ETS2 and the bridge service
 #   ./linux/install.sh --game-dir "<ETS2>"  game folder if it isn't in ~/.local/share/Steam
 #   ./linux/install.sh --uninstall          stop/remove the bridge service (the DLL stays; delete it by hand)
+# BRIDGE_DIR=<dir> uses that copy of the bridge (a folder with coach-mpris-bridge.py and install.sh).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
-UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-NAME=coach-mpris-bridge
 GAME_DIR=""
 uninstall=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --game-dir) GAME_DIR="$2"; shift 2 ;;
     --uninstall) uninstall=1; shift ;;
-    -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# The now-playing bridge (coach-mpris-bridge) lives in the Linux port of Local Radio, linux/bridge/, and is shared with
+# EtsNowPlaying. Use a clone of that repo if there is one, otherwise that release's copy, checked against this hash.
+BRIDGE_TAG=linux-v1.1.0
+BRIDGE_SHA256=d9853f47a67dcd298ed3ef2d76415ec26716407c4c8397f2a63b4c1e82739309
+BRIDGE_URL="https://github.com/KoJesko/ets2-local-radio/releases/download/$BRIDGE_TAG/coach-mpris-bridge.tar.gz"
+BRIDGE_CACHE="${XDG_DATA_HOME:-$HOME/.local/share}/coach-mpris-bridge/release-$BRIDGE_TAG"
+
+find_bridge() {
+  local lr="" c
+  if have ets2-local-radio; then  # Local Radio's launcher links to <clone>/linux/server/ets2_local_radio.py
+    lr="$(dirname "$(dirname "$(realpath "$(command -v ets2-local-radio)")")")/bridge"
+  fi
+  for c in "${BRIDGE_DIR:-}" "$lr" "$HOME/ets2-local-radio/linux/bridge" "$HOME/GitHub/ets2-local-radio/linux/bridge" \
+           "$BRIDGE_CACHE/coach-mpris-bridge"; do
+    [[ -n "$c" && -f "$c/coach-mpris-bridge.py" && -f "$c/install.sh" ]] && { echo "$c"; return 0; }
+  done
+  return 1
+}
+
+fetch_bridge() {
+  local tmp
+  tmp="$(mktemp -d)"
+  echo "==> downloading the bridge from Local Radio's $BRIDGE_TAG release" >&2
+  if curl -fsSL -o "$tmp/b.tar.gz" "$BRIDGE_URL" && echo "$BRIDGE_SHA256  $tmp/b.tar.gz" | sha256sum -c --status; then
+    mkdir -p "$BRIDGE_CACHE" && tar -xzf "$tmp/b.tar.gz" -C "$BRIDGE_CACHE" --no-same-owner
+    rm -rf "$tmp"; echo "$BRIDGE_CACHE/coach-mpris-bridge"
+  else
+    rm -rf "$tmp"; echo "    bridge download failed or checksum mismatch" >&2; return 1
+  fi
+}
+
 if [[ $uninstall == 1 ]]; then
-  systemctl --user disable --now "$NAME.service" 2>/dev/null || true
-  rm -f "$UNIT_DIR/$NAME.service"; systemctl --user daemon-reload || true
-  echo "Bridge removed. Delete CoachNowPlaying.dll from <ETS2>/bin/win_x64/plugins to remove the plugin."
+  if B="$(find_bridge)"; then bash "$B/install.sh" --uninstall
+  else systemctl --user disable --now coach-mpris-bridge.service 2>/dev/null || true; fi
+  echo "Delete CoachNowPlaying.dll from <ETS2>/bin/win_x64/plugins to remove the plugin."
+  echo "(If EtsNowPlaying is installed too, it used the same bridge: re-run its installer.)"
   exit 0
 fi
-
-python3 -c "from gi.repository import Gio" 2>/dev/null || {
-  echo "PyGObject is missing (Arch: python-gobject, Debian/Ubuntu: python3-gi, Fedora: python3-gobject)" >&2; exit 1; }
 
 # 1. The DLL: build with llvm-mingw if it's there, otherwise use a downloaded release DLL next to this script.
 DLL=""
@@ -63,38 +91,7 @@ cp "$DLL" "$P/.CoachNowPlaying.dll.new" && mv -f "$P/.CoachNowPlaying.dll.new" "
 echo "==> plugin: $P/CoachNowPlaying.dll"
 [[ -d "$P/CoachNowPlaying_piper" ]] || echo "    note: for the voice announcements run $HERE/get-piper.sh (add languages: get-piper.sh fr pl, --list)"
 
-# 3. Talk detection (optional): YAMNet speech/music model in a private Python environment.
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}/$NAME"
-PY=python3
-if [[ "${NO_YAMNET:-0}" != 1 ]]; then
-  echo "==> talk detection: Python venv with onnxruntime + YAMNet (set NO_YAMNET=1 to skip)"
-  if [[ ! -x "$DATA/venv/bin/python" ]]; then
-    python3 -m venv --system-site-packages "$DATA/venv"
-  fi
-  if "$DATA/venv/bin/pip" install -q onnxruntime numpy >/dev/null 2>&1; then
-    PY="$DATA/venv/bin/python"
-    if [[ ! -f "$DATA/model/yamnet-onnx-float/yamnet.onnx" ]]; then
-      mkdir -p "$DATA/model"
-      # Pinned: the model is loaded by onnxruntime, so only unpack the exact release archive.
-      YAMNET_SHA256=cf08212c3b9c03160d3c343a5cf99dd53edcb3176b49b6dd330d7d0480abd309
-      curl -fsSL -o "$DATA/model/y.zip" \
-        https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/yamnet/releases/v0.66.0/yamnet-onnx-float.zip \
-        && echo "$YAMNET_SHA256  $DATA/model/y.zip" | sha256sum -c --status \
-        && (cd "$DATA/model" && unzip -o -q y.zip && rm -f y.zip) \
-        || { rm -f "$DATA/model/y.zip"; echo "    (model download failed or checksum mismatch - talk detection by name only)"; }
-    fi
-  else
-    echo "    (pip install failed - talk detection by name and Shazam misses only)"
-  fi
-fi
-
-# 4. The bridge as a user service (starts at login).
-mkdir -p "$UNIT_DIR"
-chmod +x "$HERE/$NAME.py"
-sed -e "s|@BRIDGE@|$HERE/$NAME.py|" -e "s|/usr/bin/env python3|$PY|" "$HERE/$NAME.service" > "$UNIT_DIR/$NAME.service"
-systemctl --user daemon-reload
-systemctl --user enable "$NAME.service" >/dev/null 2>&1; systemctl --user restart "$NAME.service"
-echo "==> bridge service running: systemctl --user status $NAME"
-
-have songrec && have pw-record || echo "    tip: install songrec (and PipeWire's pw-record) to identify songs on stations that don't send them"
+# 3. The bridge as a systemd user service (starts at login), installed by its own script.
+B="$(find_bridge)" || B="$(fetch_bridge)" || { echo "No bridge: the music page stays empty until it runs" >&2; exit 1; }
+bash "$B/install.sh"
 echo "Done. Start ETS2; the coach screen's music page shows what your system plays."

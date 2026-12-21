@@ -8,7 +8,10 @@ it shows **whatever your system is playing**, including songs on **[ETS2/ATS Loc
 
 On Windows, the music page reads the Windows media controls. Wine/Proton doesn't have those, so under Linux the page
 stayed empty. This build swaps that one part (`src/media_mpris.cpp` instead of `src/media.cpp`) for a small native
-helper, **`coach-mpris-bridge`**, which reads the "now playing" info of your Linux desktop (MPRIS):
+helper, **`coach-mpris-bridge`**, which reads the "now playing" info of your Linux desktop (MPRIS). The bridge lives in
+the [Linux port of Local Radio](https://github.com/KoJesko/ets2-local-radio/tree/linux/linux/bridge) (`linux/bridge/`)
+and is shared with the [Linux build of EtsNowPlaying](https://github.com/KoJesko/EtsNowPlaying/tree/linux) (the same for
+trucks, ETS2 and ATS):
 
 - **Any player:** Spotify, VLC, a YouTube tab, … The title, artist, cover, progress bar and the play/pause/next/previous
   buttons all work.
@@ -69,7 +72,10 @@ The installer:
 1. **Builds the DLL** if [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) is in `~/.local/opt/`. Otherwise, put
    `CoachNowPlaying.dll` from the Linux release into `linux/` first.
 2. **Copies it** into `bin/win_x64/plugins/`, backing up an existing Windows build.
-3. **Starts the bridge** as a systemd user service at login.
+3. **Starts the bridge** as a systemd user service at login. It uses the bridge from your clone of
+   [Local Radio's Linux port](https://github.com/KoJesko/ets2-local-radio/tree/linux) (found through its
+   `ets2-local-radio` launcher, `~/ets2-local-radio` or `~/GitHub/ets2-local-radio`; or set `BRIDGE_DIR`). Without a
+   clone it downloads the bridge from that repo's `linux-v1.1.0` release and checks it against a pinned SHA-256.
 
 For the voice announcements, run `./linux/get-piper.sh` (or `get-piper.sh` from the release). It downloads Piper
 with the German and British English voice from upstream's release into `plugins/CoachNowPlaying_piper/`. Add the
@@ -158,9 +164,38 @@ cmake --build build-linux
 
 The Windows (MSVC) build is unchanged. `build.bat` still produces the original SMTC version.
 
-## Roadmap
+## Trucks, ATS and the Road Trip cars
 
-- **Truck version:** the same now-playing source (system audio + Local Radio) for trucks, not just coaches.
+[EtsNowPlaying 2](https://github.com/KoJesko/EtsNowPlaying) is built on this plugin (Linux build included, same bridge):
+ETS2 trucks with [[Trucks] Car Play](https://steamcommunity.com/sharedfiles/filedetails/?id=3839757500), ATS trucks on
+the game's own cab screen, and the ATS Road Trip cars with its generated Road Trip screens mod. It is also kept in this
+repository as the branch [`etsnowplaying`](https://github.com/KoJesko/CoachNowPlaying/tree/etsnowplaying) (updated
+hourly from EtsNowPlaying). Its installer skips a game that has CoachNowPlaying.dll: load only one of the two per game.
+
+```mermaid
+flowchart TD
+    start(["Which game?"]) --> ets2{"ETS2: what do you drive?"}
+    start --> atsp["ATS<br/>Plugin: EtsNowPlaying"]
+
+    ets2 -- "coach" --> extras{"Do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    extras -- "yes" --> cnp["Plugin: CoachNowPlaying"]
+    extras -- "no" --> etsnpc["Plugin: EtsNowPlaying"]
+    cnp --> ctmp{"Coach on TruckersMP?"}
+    etsnpc --> ctmp
+    ctmp -- "yes (no Workshop mods)" --> cnomod["No mod: picture on the<br/>game's own cab screen"]
+    ctmp -- "no" --> coaches["Mod: [Coaches] Car Play"]
+
+    ets2 -- "truck" --> etsnpt["Plugin: EtsNowPlaying"]
+    etsnpt --> ttmp{"Truck on TruckersMP?"}
+    ttmp -- "yes (no Workshop mods)" --> tnomod["No mod: picture on the<br/>game's own cab screen"]
+    ttmp -- "no" --> trucks["Mod: [Trucks] Car Play"]
+
+    atsp --> atstmp{"ATS on TruckersMP?"}
+    atstmp -- "yes (no mods)" --> atsnomod["No mod: picture on the<br/>game's own cab screen"]
+    atstmp -- "no" --> ats{"What do you drive?"}
+    ats -- "Road Trip car<br/>(F-150, Bronco, Challenger, RAM 1500)" --> rt["Mod: EtsNowPlaying Road Trip screens<br/>(tools/gen_roadtrip_mod.py)"]
+    ats -- "truck or other car" --> atsnomod2["No mod: picture on the<br/>game's own cab screen"]
+```
 
 ## Credits
 

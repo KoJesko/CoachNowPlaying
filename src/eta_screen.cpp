@@ -13,6 +13,7 @@
 #include "settings.h"
 #include "station_logo.h"
 #include "text_util.h"
+#include "untrusted.h"
 
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -354,7 +355,7 @@ NowInfo GetNow() {
 // Decodes PNG/JPEG/ICO bytes and draws them scaled into `size` x `size` at (x, y) of a top-down BGRA DIB.
 void BlitPicture(const std::shared_ptr<const std::vector<uint8_t>>& bytes, uint8_t* dib, UINT dibW, int x, int y, UINT size) {
     using Microsoft::WRL::ComPtr;
-    if (!bytes || bytes->empty()) return;
+    if (!bytes || bytes->empty() || !ImageSizeAllowed(*bytes)) return;  // before WIC: Wine decodes it all on open
     static thread_local bool comInit = false;
     if (!comInit) {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // RPC_E_CHANGED_MODE is fine too
@@ -369,6 +370,8 @@ void BlitPicture(const std::shared_ptr<const std::vector<uint8_t>>& bytes, uint8
     if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec))) return;
     ComPtr<IWICBitmapFrameDecode> frame;
     if (FAILED(dec->GetFrame(0, &frame))) return;
+    UINT fw = 0, fh = 0;
+    if (FAILED(frame->GetSize(&fw, &fh)) || fw == 0 || fh == 0 || fw > kMaxImageSide || fh > kMaxImageSide) return;
     ComPtr<IWICBitmapScaler> scaler;
     if (FAILED(wic->CreateBitmapScaler(&scaler))) return;
     if (FAILED(scaler->Initialize(frame.Get(), size, size, WICBitmapInterpolationModeFant))) return;

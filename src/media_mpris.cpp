@@ -2,7 +2,7 @@
 //
 // The Windows build reads the Windows media controls (SMTC, see media.cpp). Wine does not implement SMTC, so under
 // Proton the music page never had anything to show. This backend asks the small native helper
-// `coach-mpris-bridge` (linux/coach-mpris-bridge.py) instead. The helper reads MPRIS, the standard "now playing"
+// `coach-mpris-bridge` (in the Linux port of Local Radio: KoJesko/ets2-local-radio, linux/bridge/) instead. The helper reads MPRIS, the standard "now playing"
 // interface of Linux desktops, so whatever plays on the system shows up: Spotify, a browser tab (e.g. ETS2 Local
 // Radio), a video player...
 //
@@ -17,6 +17,7 @@
 #include "http.h"
 #include "log.h"
 #include "settings.h"
+#include "untrusted.h"
 
 #include <algorithm>
 #include <atomic>
@@ -158,10 +159,10 @@ void Run() {
             next.playing = false;
         } else {
             next.hasSession = true;
-            next.app = Get(m, "app");
-            next.title = Get(m, "title");
-            next.artist = Get(m, "artist");
-            next.album = Get(m, "album");
+            next.app = CleanDisplayText(Get(m, "app"));  // any program on the desktop sets these
+            next.title = CleanDisplayText(Get(m, "title"));
+            next.artist = CleanDisplayText(Get(m, "artist"));
+            next.album = CleanDisplayText(Get(m, "album"));
             next.playing = Get(m, "playing") == "1";
             if (holdPlaying) {
                 if (next.playing == heldValue || std::chrono::steady_clock::now() > holdUntil) holdPlaying = false;

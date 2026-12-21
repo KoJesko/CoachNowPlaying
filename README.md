@@ -5,6 +5,43 @@
 Optional ETS2 plugin for the Steam Workshop mod **"CarPlay-Style Infotainment for Coaches"** (Coaches DLC).
 *English below · Deutsch weiter unten*
 
+## Which plugin and mod
+
+CoachNowPlaying is for coaches. For trucks, ATS and the ATS Road Trip cars use **[EtsNowPlaying 2](https://github.com/KoJesko/EtsNowPlaying)**,
+which is built on this plugin (it is also kept here as the branch [`etsnowplaying`](../../tree/etsnowplaying), updated
+from EtsNowPlaying every hour; commit to EtsNowPlaying, not to that branch).
+
+```mermaid
+flowchart TD
+    start(["Which game?"]) --> ets2{"ETS2: what do you drive?"}
+    start --> atsp["ATS<br/>Plugin: EtsNowPlaying"]
+
+    ets2 -- "coach" --> extras{"Do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    extras -- "yes" --> cnp["Plugin: CoachNowPlaying"]
+    extras -- "no" --> etsnpc["Plugin: EtsNowPlaying"]
+    cnp --> ctmp{"Coach on TruckersMP?"}
+    etsnpc --> ctmp
+    ctmp -- "yes (no Workshop mods)" --> cnomod["No mod: picture on the<br/>game's own cab screen"]
+    ctmp -- "no" --> coaches["Mod: [Coaches] Car Play"]
+
+    ets2 -- "truck" --> etsnpt["Plugin: EtsNowPlaying"]
+    etsnpt --> ttmp{"Truck on TruckersMP?"}
+    ttmp -- "yes (no Workshop mods)" --> tnomod["No mod: picture on the<br/>game's own cab screen"]
+    ttmp -- "no" --> trucks["Mod: [Trucks] Car Play"]
+
+    atsp --> atstmp{"ATS on TruckersMP?"}
+    atstmp -- "yes (no mods)" --> atsnomod["No mod: picture on the<br/>game's own cab screen"]
+    atstmp -- "no" --> ats{"What do you drive?"}
+    ats -- "Road Trip car<br/>(F-150, Bronco, Challenger, RAM 1500)" --> rt["Mod: EtsNowPlaying Road Trip screens<br/>(tools/gen_roadtrip_mod.py)"]
+    ats -- "truck or other car" --> atsnomod2["No mod: picture on the<br/>game's own cab screen"]
+```
+
+Only one of the two plugins can be in a game's `plugins` folder, so the plugin is chosen per game and the mod per
+vehicle. If you drive both trucks and coaches in ETS2, either plugin works with both CarPlay mods; CoachNowPlaying
+adds the coach extras, EtsNowPlaying shows Spotify and other players on Windows too. The Road Trip screens mod is made
+by `tools/gen_roadtrip_mod.py` in EtsNowPlaying. Every way keeps the backup camera: the CarPlay mods leave the game's
+park camera page alone, and without a mod the game's own screen shows while you reverse.
+
 ## What it adds
 - **Music page** and **"now playing" bar** on the map page for the in-game radio (song, artist, cover, station logo).
   The bar only shows while the radio plays.
@@ -46,7 +83,7 @@ The mods work without the plugin; these extras need it.
    `CoachNowPlaying_piper\voice`). Without it the announcement uses the Windows voice of that language, else English.
 5. Start the game and confirm the message about plugins / advanced SDK features.
 
-Do not use it together with EtsNowPlaying.
+Load only one of CoachNowPlaying and EtsNowPlaying per game, see [Which plugin and mod](#which-plugin-and-mod).
 
 ## Controls
 - Pages: the **"Infotainment Display Mode"** key.
@@ -91,6 +128,10 @@ Not affiliated with SCS Software, Apple, Deezer or TruckersMP. Use at your own r
 ## Deutsch
 
 Optionales Plugin für die Workshop-Mod **„CarPlay-Style Infotainment for Coaches“**.
+
+**Welches Plugin, welche Mod:** siehe das Diagramm unter [Which plugin and mod](#which-plugin-and-mod). Für Lkw, ATS und
+die Road-Trip-Autos gibt es [EtsNowPlaying 2](https://github.com/KoJesko/EtsNowPlaying), das auf diesem Plugin aufbaut.
+Pro Spiel nur eines der beiden Plugins laden.
 
 **Installation:** Spiel schließen → `CoachNowPlaying.dll` aus der ZIP unter [Releases](../../releases) nach
 `...\Euro Truck Simulator 2\bin\win_x64\plugins\` kopieren, dazu den Ordner `CoachNowPlaying_piper` (Stimmen für die
