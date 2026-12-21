@@ -965,6 +965,8 @@ bool OverlayHidden(ID3D11DeviceContext* ctx, UINT count, UINT start, INT base) {
 // texture, and once the game has finished drawing there for the frame (it binds another target) that corner is copied
 // over the whole of it. The map page keeps the game's interface, and so does reverse (PassThroughForCamera).
 std::atomic<float> g_fsAspect{0.0f};       // shape of the current vehicle's screen UI (width / height), 0 = not listed
+std::atomic<uint64_t> g_fsBestArea{0};    // the largest CarPlay display target seen for this vehicle (pixels); smaller
+                                           // ones (the RAM 1500's phone next to its centre screen) are not covered
 std::atomic<uint32_t> g_fsTarget{0};       // size of its CarPlay display's render texture (w << 16 | h), 0 = not seen yet
 std::atomic<bool> g_fsUnsupported{false};  // that texture cannot take a copy of ours (format): the normal pages
 // Render thread only:
@@ -1028,6 +1030,12 @@ void FullscreenArm(ID3D11DeviceContext* ctx) {
     D3D11_TEXTURE2D_DESC td{};
     t->GetDesc(&td);
     const uint32_t size = td.Width << 16 | (td.Height & 0xffff);
+    const uint64_t area = static_cast<uint64_t>(td.Width) * td.Height;
+    if (area < g_fsBestArea.load(std::memory_order_relaxed)) {  // a second, smaller display: only the main one is covered
+        t->Release();
+        return;
+    }
+    g_fsBestArea.store(area, std::memory_order_relaxed);
     if (g_fsTarget.exchange(size, std::memory_order_relaxed) != size || key != g_fsCheckedKey) {
         D3D11_TEXTURE2D_DESC od{};
         {
@@ -2387,6 +2395,7 @@ void TakeoverSetVehicle(const std::string& vehicleId, const std::string& unit) {
         while (!tok.empty() && tok.back() == ' ') tok.pop_back();
         if (!tok.empty() && id.find(tok) != std::string::npos) aspect = static_cast<float>(w) / static_cast<float>(h);
     }
+    g_fsBestArea = 0;  // every vehicle: its largest display is found again
     if (g_fsAspect.exchange(aspect) != aspect) {
         g_fsTarget = 0;  // learned again from this vehicle's display (FullscreenArm)
         g_fsUnsupported = false;
