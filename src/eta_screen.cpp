@@ -1,14 +1,11 @@
 #include "eta_screen.h"
 
 #include "boot_anim.h"
-#include "plate.h"
 
-#include "bus_job.h"
-#include "city_names.h"
 #include "cover_lookup.h"
+#include "job.h"
 #include "log.h"
 #include "media.h"
-#include "passenger.h"
 #include "radio_tracker.h"
 #include "settings.h"
 #include "station_logo.h"
@@ -52,7 +49,7 @@ struct Field {
     bool center;
     const wchar_t* face;
     int weight;
-    int kind;          // 0 = ETA, 1 = LIMIT, 2 = NOW PLAYING bar, 3 = passenger TV, 4 = boot animation, 5 = off marker, 6 = number plate,
+    int kind;          // 0 = ETA, 1 = LIMIT, 2 = NOW PLAYING bar, 4 = boot animation, 5 = off marker,
                        // 7 = next stop name, 8 = arrival next stop, 9 = arrival final stop, 10 = music card (iOS 26 map page)
 
     ID3D11Texture2D* placeholder = nullptr;
@@ -67,23 +64,21 @@ struct Field {
 };
 
 // Colours match the mod: card 0xFF1A1E26, text 0xFFE4E7EC, sign digits 0xFF101215.
-constexpr int kFieldCount = 11;
+// EtsNowPlaying: the coach-only fields of CoachNowPlaying (passenger TV 1024x760, number plate 12, next bus stop 76)
+// are left out; their placeholders, if a coach mod is loaded, simply stay transparent.
+constexpr int kFieldCount = 8;
 Field g_fields[kFieldCount] = {
     {"ETA", 52, 1996, 256, 96, true, RGB(0x1A, 0x1E, 0x26), RGB(0xE4, 0xE7, 0xEC), 84, false, L"Segoe UI Semibold", FW_SEMIBOLD, 0},
     {"LIMIT", 44, 1996, 128, 128, false, RGB(0, 0, 0), RGB(0x10, 0x12, 0x15), 54, true, L"Arial", FW_BOLD, 1},
     {"NOWBAR", 36, 1996, 768, 96, true, RGB(0x1A, 0x1E, 0x26), RGB(0xE4, 0xE7, 0xEC), 36, false, L"Segoe UI Semibold", FW_SEMIBOLD, 2},
-    {"PAXTV", 1024, 760, 1024, 760, true, RGB(0x0E, 0x11, 0x17), RGB(0xFF, 0xFF, 0xFF), 0, false, L"Segoe UI", FW_NORMAL, 3},
     {"BOOT", 28, 1996, 640, 360, false, RGB(0, 0, 0), RGB(0, 0, 0), 0, false, L"Segoe UI", FW_NORMAL, 4},
     {"OFF", 20, 1996, 4, 4, true, RGB(0, 0, 0), RGB(0, 0, 0), 0, false, L"Segoe UI", FW_NORMAL, 5},
-    {"PLATE", 12, 1996, 1040, 220, true, RGB(0, 0, 0), RGB(0, 0, 0), 0, false, L"Bahnschrift", FW_NORMAL, 6},
     // iOS 26 style (glass UI): transparent background, white text
     {"STOP", 68, 1996, 512, 64, false, RGB(0, 0, 0), RGB(0xFF, 0xFF, 0xFF), 46, false, L"Segoe UI Semibold", FW_SEMIBOLD, 7},
-    // next stop card of the map page (bus lines): drawn completely by DrawNextStop, 230:86 like the ARRIVAL chip
-    {"ETANEXT", 76, 1996, 512, 192, false, RGB(0x1A, 0x1E, 0x26), RGB(0xE4, 0xE7, 0xEC), 84, false, L"Segoe UI Semibold", FW_SEMIBOLD, 8},
     {"ETAFINAL", 84, 1996, 256, 96, false, RGB(0, 0, 0), RGB(0xFF, 0xFF, 0xFF), 84, false, L"Segoe UI Semibold", FW_SEMIBOLD, 9},
     {"MUSICCARD", 92, 1996, 320, 576, false, RGB(0, 0, 0), RGB(0xFF, 0xFF, 0xFF), 0, false, L"Segoe UI Semibold", FW_SEMIBOLD, 10},
 };
-constexpr int kBootField = 4;
+constexpr int kBootField = 3;  // index of "BOOT" above
 
 // Start-up animation: armed (overlay opaque black) while the screen is off - black off page or electrics off - and
 // started when a page with the boot placeholder is drawn after switching on.
@@ -93,8 +88,6 @@ ULONGLONG g_electricOnAt = 0;  // electrics switched on at this time; the animat
 std::atomic<int> g_electric{-1};             // -1 unknown, 0 off, 1 on
 std::atomic<bool> g_electricOnEvent{false};  // set by the telemetry thread, handled on the Present thread
 
-std::mutex g_plateMx;                        // number plate from the telemetry (telemetry thread -> Present thread)
-std::string g_plateRaw, g_plateCountry;
 
 std::mutex g_mx;  // guards placeholder/tex/srv of all fields
 ULONGLONG g_lastLog = 0;
@@ -172,28 +165,8 @@ void EtaText(std::wstring& main, std::wstring& suffix) {
     }
 }
 
-// Arrival at the next stop of a bus line (only while it is not the final stop: the navigation, and so the main ETA,
-// already leads to the final stop). Empty = no card.
-void NextStopText(std::wstring& name, std::wstring& main, std::wstring& suffix) {
-    if (!g_haveGameTime.load() || g_navSeconds.load() <= 0.0f) return;
-    BusLeg leg;
-    if (!BusJobLeg(g_gameMinutes.load(), g_navSeconds.load(), leg) || leg.last || leg.nextName.empty()) return;
-    const uint64_t now = g_gameMinutes.load();
-    const uint64_t eta = now + static_cast<uint64_t>(std::llround(leg.nextSeconds / 60.0f));
-    const unsigned minuteOfDay = static_cast<unsigned>(eta % 1440u);
-    const unsigned days = static_cast<unsigned>(eta / 1440u - now / 1440u);
-    wchar_t buf[16];
-    swprintf(buf, 16, L"%02u:%02u", minuteOfDay / 60u, minuteOfDay % 60u);
-    name = CityDisplayName(leg.nextName);
-    main = buf;
-    if (days > 0) { swprintf(buf, 16, L"+%u", days); suffix = buf; }
-}
-// Name of the next stop (bus job) or the destination city of the job; empty without either.
-void StopText(std::wstring& main) {
-    BusStop next;
-    if (BusJobNext(next) && !next.name.empty()) { main = CityDisplayName(next.name); return; }
-    main = PaxGetView(g_gameMinutes.load(), g_haveGameTime.load(), g_navSeconds.load(), g_navMeters.load()).destination;
-}
+// Destination city of the job; empty without one.
+void StopText(std::wstring& main) { main = JobGet(g_navMeters.load()).destination; }
 
 void LimitText(std::wstring& main) {
     const float v = g_speedLimit.load();
@@ -325,17 +298,16 @@ NowInfo GetNow() {
         if (hasSong) SplitArtistTitle(raw, artist, song);
         n.title = hasSong ? song : (stationW.empty() ? L"Radio" : stationW);
         n.sub = hasSong ? (artist.empty() ? stationW : artist + L"  ·  " + stationW) : L"RADIO";
-        if (hasSong && !artist.empty() && GetSettings().coverLookup) {
+        if (!GetSettings().logoOnly && hasSong && !artist.empty() && GetSettings().coverLookup) {
             CoverResult c = CoverLookupGet(raw);
             if (c.state == CoverState::Found) n.picture = c.image;
         }
-        if (!n.picture && GetSettings().coverLookup && !station.empty()) {
+        if (!n.picture && !station.empty()) {  // own pictures need no network; the logo lookup checks cover_lookup itself
             LogoResult l = StationLogoGet(station, r.stationUrl);
             if (l.state == LogoState::Found) n.picture = l.image;
         }
     }
-#ifndef _MSC_VER
-    else {  // Linux build: system "now playing" while the in-game radio is off
+    else {  // the system's "now playing" while the in-game radio is off (Windows media controls, or MPRIS on Linux)
         const MediaSnapshot m = MediaGetSnapshot();
         if (m.hasSession && m.playing && !m.title.empty()) {
             n.visible = true;
@@ -345,7 +317,6 @@ NowInfo GetNow() {
             n.picture = m.cover;
         }
     }
-#endif
     wchar_t ptr[32];
     swprintf(ptr, 32, L"|%p", static_cast<const void*>(n.picture.get()));
     n.key = (n.visible ? L"1|" : L"0|") + n.title + L"|" + n.sub + ptr;
@@ -470,84 +441,6 @@ std::vector<uint8_t> DrawNowBar(const Field& f, const NowInfo& n) {
     return out;
 }
 
-// "Next stop" card under the ARRIVAL chip of the map page (bus lines only, else fully transparent): rounded card in the
-// chip colour, stop name small and grey on top, arrival time big below - same look as the chip the UI draws.
-std::vector<uint8_t> DrawNextStop(const Field& f, const std::wstring& name, const std::wstring& main, const std::wstring& suffix) {
-    std::vector<uint8_t> out(static_cast<size_t>(f.w) * f.h * 4, 0);
-    if (main.empty()) return out;
-    const int W = static_cast<int>(f.w), H = static_cast<int>(f.h);
-    // coverage of one text line (white on black DIB) -> alpha per pixel
-    auto cover = [&](const std::wstring& s, int px, int weight, const wchar_t* face, int x, int y0, int y1, int maxW,
-                     const std::wstring& tail) {
-        std::vector<uint8_t> a(static_cast<size_t>(W) * H, 0);
-        HDC dc = CreateCompatibleDC(nullptr);
-        if (!dc) return a;
-        BITMAPINFO bi{};
-        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-        bi.bmiHeader.biWidth = W;
-        bi.bmiHeader.biHeight = -H;
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = BI_RGB;
-        void* bits = nullptr;
-        HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-        if (!bmp || !bits) { DeleteDC(dc); return a; }
-        HGDIOBJ ob = SelectObject(dc, bmp);
-        memset(bits, 0, static_cast<size_t>(W) * H * 4);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(255, 255, 255));
-        HFONT fnt = nullptr, sf = nullptr;
-        SIZE ms{}, ss{};
-        for (;; px -= 2) {   // shrink until the line fits
-            if (fnt) DeleteObject(fnt);
-            if (sf) DeleteObject(sf);
-            fnt = CreateFontW(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                              ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
-            sf = CreateFontW(-(px * 45 / 100), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                             CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, face);
-            SelectObject(dc, fnt);
-            GetTextExtentPoint32W(dc, s.c_str(), static_cast<int>(s.size()), &ms);
-            ss = {0, 0};
-            if (!tail.empty()) { SelectObject(dc, sf); GetTextExtentPoint32W(dc, tail.c_str(), static_cast<int>(tail.size()), &ss); ss.cx += px / 10; }
-            if (ms.cx + ss.cx <= maxW || px <= 16) break;
-        }
-        const int y = y0 + (y1 - y0 - ms.cy) / 2;
-        SelectObject(dc, fnt);
-        if (ms.cx + ss.cx <= maxW) TextOutW(dc, x, y, s.c_str(), static_cast<int>(s.size()));
-        else { RECT r{x, y, x + maxW, y + ms.cy}; DrawTextW(dc, s.c_str(), -1, &r, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX); }
-        if (!tail.empty()) { SelectObject(dc, sf); TextOutW(dc, x + ms.cx + px / 10, y + ms.cy / 8, tail.c_str(), static_cast<int>(tail.size())); }
-        GdiFlush();
-        const uint8_t* src = static_cast<const uint8_t*>(bits);
-        for (size_t i = 0; i < a.size(); ++i) a[i] = static_cast<uint8_t>((src[i * 4] + src[i * 4 + 1] + src[i * 4 + 2]) / 3);
-        SelectObject(dc, ob);
-        DeleteObject(fnt);
-        if (sf) DeleteObject(sf);
-        DeleteObject(bmp);
-        DeleteDC(dc);
-        return a;
-    };
-    const int padX = W * 20 / 230;   // the UI chip: 230 x 86 units, text inset 20
-    const std::vector<uint8_t> lab = cover(name, H * 30 / 100, FW_SEMIBOLD, L"Segoe UI Semibold", padX, H * 6 / 100, H * 40 / 100, W - 2 * padX, L"");
-    const std::vector<uint8_t> tim = cover(main, H * 48 / 100, FW_SEMIBOLD, L"Segoe UI Semibold", padX, H * 38 / 100, H * 96 / 100, W - 2 * padX, suffix);
-    const float rad = H * 18.0f / 86.0f;
-    const int cr = 0x1A, cg = 0x1E, cb = 0x26, lr = 0x8A, lg = 0x93, lb = 0xA3, tr = 0xE4, tg = 0xE7, tb = 0xEC;
-    for (int y = 0; y < H; ++y) {
-        for (int x = 0; x < W; ++x) {
-            const size_t p = static_cast<size_t>(y) * W + x, i = p * 4;
-            const float cx = x + 0.5f, cy = y + 0.5f;
-            const float dx = cx < rad ? rad - cx : (cx > W - rad ? cx - (W - rad) : 0.0f);
-            const float dy = cy < rad ? rad - cy : (cy > H - rad ? cy - (H - rad) : 0.0f);
-            float cov = 1.0f;
-            if (dx > 0 && dy > 0) { const float d = std::sqrt(dx * dx + dy * dy); cov = d >= rad ? 0.0f : (d > rad - 1.0f ? rad - d : 1.0f); }
-            const int la = lab[p], ta = tim[p];
-            int r = (lr * la + cr * (255 - la)) / 255, g = (lg * la + cg * (255 - la)) / 255, b = (lb * la + cb * (255 - la)) / 255;
-            r = (tr * ta + r * (255 - ta)) / 255; g = (tg * ta + g * (255 - ta)) / 255; b = (tb * ta + b * (255 - ta)) / 255;
-            out[i] = static_cast<uint8_t>(b); out[i + 1] = static_cast<uint8_t>(g); out[i + 2] = static_cast<uint8_t>(r);
-            out[i + 3] = static_cast<uint8_t>(cov * 255.0f + 0.5f);
-        }
-    }
-    return out;
-}
 
 // Music card of the iOS 26 map page (320 x 576, transparent): big cover on top, title and artist / station below.
 // Radio off: fully transparent - the UI's own placeholder (note symbol) shows. Radio on without a picture: a coloured
@@ -681,13 +574,6 @@ void EtaSetElectric(bool on) {
     if (on && prev != 1) g_electricOnEvent = true;  // also the first value after loading: the bus comes alive
 }
 void EtaSetNavigationDistance(float meters) { g_navMeters = meters; }
-void EtaSetPlate(const std::string& plate, const std::string& countryId) {
-    std::lock_guard<std::mutex> lock(g_plateMx);
-    if (plate == g_plateRaw && countryId == g_plateCountry) return;
-    g_plateRaw = plate;
-    g_plateCountry = countryId;
-    Logf("PLATE telemetry: \"%s\" country \"%s\"", plate.c_str(), countryId.c_str());
-}
 void EtaSetSpeedLimit(float metersPerSecond) { g_speedLimit = metersPerSecond; }
 
 TripInfo EtaGetTrip() {
@@ -708,12 +594,6 @@ void EtaArrivalText(std::wstring& main, std::wstring& suffix) {
 
 unsigned long long EtaElectricOffTick() { return g_electricOffTick.load(); }
 
-void EtaNextStopText(std::wstring& name, std::wstring& main, std::wstring& suffix) {
-    name.clear();
-    main.clear();
-    suffix.clear();
-    NextStopText(name, main, suffix);
-}
 
 bool EtaIsPlaceholder(const D3D11_TEXTURE2D_DESC* d) {
     return FieldForDesc(d) && d->ArraySize == 1 && d->MipLevels == 1 && d->SampleDesc.Count == 1 &&
@@ -838,10 +718,9 @@ void EtaStop() {
 
 void EtaUpload() {
     const ULONGLONG now = GetTickCount64();
-    PaxTick(g_gameMinutes.load(), g_navSeconds.load(), g_navMeters.load());
     {
         const ULONGLONG bootSeen = g_fields[kBootField].lastBound.load(std::memory_order_relaxed);
-        // bus switched off: overlay black (ready), bus switched on: animation, whatever page is showing.
+        // vehicle switched off: overlay black (ready), switched on: animation, whatever page is showing.
         // Coming back from the black OFF page does not play it (only switching the vehicle on does).
         const int electric = g_electric.load();
         if (electric == 0) {
@@ -859,7 +738,7 @@ void EtaUpload() {
                 g_bootArmed = false;
                 g_electricOnAt = 0;
                 g_bootStart = now;
-                Logf("BOOT bus switched on: start-up animation");
+                Logf("BOOT vehicle switched on: start-up animation");
             } else if (now - g_electricOnAt > 15000) {
                 g_bootArmed = false;  // screen not drawn (other vehicle, outside view): give up, no black overlay left
                 g_electricOnAt = 0;
@@ -878,33 +757,18 @@ void EtaUpload() {
         if (!tex) continue;
         std::wstring main, suffix, key;
         NowInfo now;
-        PaxView pax;
-        std::wstring plateText;
-        std::string plateCountry;
-        std::wstring stopName;
         if (f.kind == 0 || f.kind == 9) EtaText(main, suffix);
         else if (f.kind == 1) LimitText(main);
-        else if (f.kind == 8) NextStopText(stopName, main, suffix);
         else if (f.kind == 7) StopText(main);
-        if (f.kind == 8) {
-            key = stopName + L"|" + main + L"|" + suffix;
-        } else if (f.kind == 2 || f.kind == 10) {
+        if (f.kind == 2 || f.kind == 10) {
             now = GetNow();
             key = now.key;
-        } else if (f.kind == 3) {
-            pax = PaxGetView(g_gameMinutes.load(), g_haveGameTime.load(), g_navSeconds.load(), g_navMeters.load());
-            key = pax.key;
         } else if (f.kind == 4) {
             // while the screen is off the overlay is already opaque black, so the first map frame after switching on
             // shows black (not a flash of the map) and the animation starts from there
             key = bootRunning ? L"run|" + std::to_wstring(static_cast<int>(bootT * 30.0f)) : g_bootArmed ? L"armed" : L"idle";
         } else if (f.kind == 5) {
             key = L"off";
-        } else if (f.kind == 6) {
-            std::lock_guard<std::mutex> lock(g_plateMx);
-            plateText = PlateText(g_plateRaw);
-            plateCountry = g_plateCountry;
-            key = L"plate|" + plateText + L"|" + std::wstring(plateCountry.begin(), plateCountry.end());
         } else {
             key = main + L"|" + suffix;
         }
@@ -936,18 +800,12 @@ void EtaUpload() {
         if (key != f.shown || tex != f.shownIn) {
             Field* fp = &f;
             std::function<std::vector<uint8_t>()> draw;
-            const uint32_t gm = g_gameMinutes.load();
-            const bool ht = g_haveGameTime.load();
-            const float ns = g_navSeconds.load(), nm = g_navMeters.load();
             const float bt = bootRunning ? bootT : g_bootArmed ? 0.0f : -1.0f;
             switch (f.kind) {
-                case 6: draw = [fp, plateText, plateCountry] { return PlateDraw(fp->w, fp->h, plateText, plateCountry); }; break;
                 case 5: draw = [fp] { return std::vector<uint8_t>(static_cast<size_t>(fp->w) * fp->h * 4, 0); }; break;
                 case 4: draw = [fp, bt] { return BootDraw(fp->w, fp->h, bt); }; break;
-                case 3: draw = [fp, pax, gm, ht, ns, nm] { return PaxDraw(fp->w, fp->h, pax, gm, ht, ns, nm); }; break;
                 case 2: draw = [fp, now] { return DrawNowBar(*fp, now); }; break;
                 case 10: draw = [fp, now] { return DrawMusicCard(*fp, now); }; break;
-                case 8: draw = [fp, stopName, main, suffix] { return DrawNextStop(*fp, stopName, main, suffix); }; break;
                 case 1: draw = [fp, main] { return DrawSign(*fp, main); }; break;
                 default: draw = [fp, main, suffix] { return Draw(*fp, main, suffix); }; break;
             }
@@ -957,9 +815,9 @@ void EtaUpload() {
     }
     if (now - g_lastLog > 30000) {
         g_lastLog = now;
-        Logf("TEXT game.time=%u min, navigation.time=%.0f s, distance=%.0f m, speed_limit=%.2f m/s -> eta '%ls' limit '%ls' next stop '%ls'",
+        Logf("TEXT game.time=%u min, navigation.time=%.0f s, distance=%.0f m, speed_limit=%.2f m/s -> eta '%ls' limit '%ls'",
              g_gameMinutes.load(), g_navSeconds.load(), g_navMeters.load(), g_speedLimit.load(), g_fields[0].shown.c_str(),
-             g_fields[1].shown.c_str(), g_fields[8].shown.c_str());
+             g_fields[1].shown.c_str());
     }
 }
 

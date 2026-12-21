@@ -116,11 +116,11 @@ bool GetOnce(const std::wstring& url, std::vector<uint8_t>& body, int timeoutMs,
 
     // publicOnly goes direct, without the system proxy: the address checked after connecting (below) is then the
     // server's own, not the proxy's.
-    Handle session(WinHttpOpen(L"CoachNowPlaying/1.0",
+    Handle session(WinHttpOpen(L"EtsNowPlaying/1.0",
                                publicOnly ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session.h && !publicOnly) {
-        session.h = WinHttpOpen(L"CoachNowPlaying/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+        session.h = WinHttpOpen(L"EtsNowPlaying/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                 WINHTTP_NO_PROXY_BYPASS, 0);
     }
     if (!session.h) return false;

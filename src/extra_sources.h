@@ -5,7 +5,7 @@
 
 namespace ep {
 
-// Optional extra "now playing" sources, listed in <plugin folder>\CoachNowPlaying.sources.ini.
+// Optional extra "now playing" sources, listed in <plugin folder>\EtsNowPlaying.sources.ini.
 //
 // Some stations only send the name of a show in their stream, not the song. If such a station offers the current song
 // through a web address (JSON), an entry in the sources file tells the plugin where to ask. It asks only while that

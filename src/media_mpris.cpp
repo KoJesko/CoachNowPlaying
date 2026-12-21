@@ -1,4 +1,4 @@
-// Linux (Wine/Proton) media backend for CoachNowPlaying.
+// Linux (Wine/Proton) media backend for EtsNowPlaying (shared with the Linux build of CoachNowPlaying).
 //
 // The Windows build reads the Windows media controls (SMTC, see media.cpp). Wine does not implement SMTC, so under
 // Proton the music page never had anything to show. This backend asks the small native helper

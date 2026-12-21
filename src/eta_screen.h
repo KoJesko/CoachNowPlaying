@@ -6,7 +6,7 @@
 
 namespace ep {
 
-// Small text fields drawn by the plugin into placeholder textures of the coach mod (/material/ui/cpc_np/):
+// Small text fields drawn by the plugin into placeholder textures of the CarPlay mods (/material/ui/cpc_np/):
 //  - ANKUNFT  eta.dds   BC3 52x1996: arrival as clock time = game.time + truck.navigation.time, wrapped to 24 h,
 //                       "+1" etc. when it is on a later day. Opaque (covers the game's own value underneath).
 //  - LIMIT    limit.dds BC3 44x1996: speed limit from truck.navigation.speed_limit, dark digits, transparent
@@ -50,12 +50,7 @@ struct TripInfo {
 TripInfo EtaGetTrip();
 // Arrival as a clock time ("22:52", suffix "+1" on a later day), or "--:--" without a route.
 void EtaArrivalText(std::wstring& main, std::wstring& suffix);
-// Bus line, before its final stop: the next stop's name and its estimated arrival ("22:40", "+1"). All empty
-// without a bus job or on the last leg (then the arrival above already is the stop's).
-void EtaNextStopText(std::wstring& name, std::wstring& main, std::wstring& suffix);
 // Last time the electrics were switched off (GetTickCount64), 0 = never.
 unsigned long long EtaElectricOffTick();
-// Telemetry config truck license.plate / license.plate.country.id: drawn on the rear luggage box placeholder.
-void EtaSetPlate(const std::string& plate, const std::string& countryId);
 
 }  // namespace ep

@@ -3,7 +3,7 @@
 #include "cover_lookup.h"
 #include "d3d11_hooks.h"
 #include "eta_screen.h"
-#include "passenger.h"
+#include "job.h"
 #include "log.h"
 #include "media.h"
 #include "radio_tracker.h"
@@ -702,7 +702,7 @@ void Renderer::DrawTrip() {
     Background(accent_);
     DrawClock();
     const TripInfo trip = EtaGetTrip();
-    const PaxView pax = PaxGetView(trip.gameMinutes, trip.haveTime, trip.navSeconds, trip.navMeters);
+    const JobView job = JobGet(trip.navMeters);
     const bool route = trip.navSeconds > 0 && trip.navMeters > 0;
     Text(L"TRIP", 40, 24, 300, 30, 21, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(0.55f, 0.78f, 1.0f, 0.95f));
 
@@ -739,23 +739,15 @@ void Renderer::DrawTrip() {
         swprintf(buf, 64, L"No route");
     }
     Text(buf, x0, 206, w, 44, 32, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.88f));
-    // Bus line before its final stop: the next stop with its own (estimated) arrival; the arrival above and the
-    // remaining distance lead to the final stop, which the label names. Otherwise the job's destination.
-    std::wstring stop, stopEta, stopPlus;
-    EtaNextStopText(stop, stopEta, stopPlus);
-    if (!stop.empty()) {
-        std::wstring label = L"Next stop \u00B7 " + stopEta + (stopPlus.empty() ? L"" : L" " + stopPlus);
-        if (!pax.destination.empty()) label += L" \u00B7 line to " + pax.destination;
-        Text(label, x0, 270, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.65f));
-        Text(stop, x0, 300, w, 50, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
-    } else if (!pax.destination.empty()) {
+    // The job's destination and how far along the job the truck is.
+    if (!job.destination.empty()) {
         Text(L"Destination", x0, 270, w, 32, 24, DWRITE_FONT_WEIGHT_NORMAL, Rgb(1, 1, 1, 0.65f));
-        Text(pax.destination, x0, 300, w, 50, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
+        Text(job.destination, x0, 300, w, 50, 38, DWRITE_FONT_WEIGHT_SEMI_BOLD, Rgb(1, 1, 1));
     }
-    if (pax.progress >= 0) {
+    if (job.progress >= 0) {
         const float py = 384, pw = w;
         Fill(D2D1::RoundedRect(D2D1::RectF(x0, py, x0 + pw, py + 10), 5, 5), Rgb(1, 1, 1, 0.18f));
-        Fill(D2D1::RoundedRect(D2D1::RectF(x0, py, x0 + std::max(pw * pax.progress, 10.0f), py + 10), 5, 5),
+        Fill(D2D1::RoundedRect(D2D1::RectF(x0, py, x0 + std::max(pw * job.progress, 10.0f), py + 10), 5, 5),
              Rgb(0.45f, 0.75f, 1.0f));
     }
 }

@@ -13,7 +13,7 @@ struct Features {
     bool touch = true;           // beta: mouse input on the screen
 };
 
-// Reads state.ini / CoachNowPlaying.ini in `dir`. If the previous run did not shut down cleanly the
+// Reads state.ini / EtsNowPlaying.ini in `dir`. If the previous run did not shut down cleanly the
 // stage is raised by one. Marks this run as "running".
 Features SafeModeBegin(const std::wstring& dir);
 // Marks a clean shutdown.

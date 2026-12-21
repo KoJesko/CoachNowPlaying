@@ -1,5 +1,5 @@
 @echo off
-rem Builds CoachNowPlaying.dll. Needs Visual Studio (any edition, or the Build Tools) with the
+rem Builds EtsNowPlaying.dll. Needs Visual Studio (any edition, or the Build Tools) with the
 rem "Desktop development with C++" workload - cmake and ninja ship with it.
 setlocal
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -14,4 +14,4 @@ cd /d "%~dp0"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release || exit /b 1
 cmake --build build || exit /b 1
 echo.
-echo Built: %~dp0build\CoachNowPlaying.dll
+echo Built: %~dp0build\EtsNowPlaying.dll

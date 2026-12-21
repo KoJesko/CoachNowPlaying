@@ -21,7 +21,7 @@ void WriteState(int stage, int running) {
 
 Features SafeModeBegin(const std::wstring& dir) {
     g_statePath = dir + L"\\state.ini";
-    std::wstring ini = dir + L"\\CoachNowPlaying.ini";  // created by LoadSettings
+    std::wstring ini = dir + L"\\EtsNowPlaying.ini";  // created by LoadSettings
 
     // A game crash does not switch anything off any more: it was often not caused by the plugin at all (other mods,
     // the multiplayer client, the driver), and the plugin silently losing features after it was worse than the crash.
@@ -33,7 +33,7 @@ Features SafeModeBegin(const std::wstring& dir) {
     int stage = 0;
     if (forced >= 0) {
         stage = forced > kLastStage ? kLastStage : forced;
-        Logf("SAFE stage forced to %d by CoachNowPlaying.ini", stage);
+        Logf("SAFE stage forced to %d by EtsNowPlaying.ini", stage);
     } else if (running) {
         Logf("SAFE the previous run did not end cleanly (game crash, or the game was closed hard); nothing is switched off because of that");
     }

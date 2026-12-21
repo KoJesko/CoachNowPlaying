@@ -1,6 +1,5 @@
 #include "d3d11_hooks.h"
 
-#include "engine_hooks.h"
 #include "eta_screen.h"
 #include "log.h"
 #include "renderer.h"
@@ -44,8 +43,8 @@ CreateTex2DFn g_createTex2D;
 std::atomic<bool> g_off{false};
 
 // ---------------------------------------------------------------------------------------------
-// Cabin screen. The game loads our 64x2048 BC3 placeholder (see screen_assets.h) in place of its GPS
-// texture and fills it itself. We leave that texture completely alone and only swap the view at bind
+// Cabin screen. The CarPlay mod's music page draws a 60x1996 BC3 placeholder (see screen_assets.h) inside the game's
+// UI pass. We leave that texture completely alone and only swap the view at bind
 // time: whenever the game binds a shader resource view of the placeholder, the pixel shader gets a view
 // of our own BGRA texture instead. The renderer's frames are copied into that texture from Present.
 // ---------------------------------------------------------------------------------------------
@@ -53,6 +52,19 @@ std::mutex g_screenMx;
 // GPS takeover in use ([screen] gps_takeover=1, or auto until the mod's screen loads). Read on the render thread, set at
 // start and cleared once by TakeoverStopForMod.
 std::atomic<bool> g_takeover{false};
+// Reverse gear (telemetry): while it is in, and kReverseHoldMs after, the takeover lets the game's own cab screen show,
+// so vehicles with a park/backup camera (ATS Road Trip cars, trucks with camera mirrors) show the camera as usual.
+// With a CarPlay mod nothing is needed: the game puts its park camera page (UI group 910/911) over the mod's pages.
+constexpr ULONGLONG kReverseHoldMs = 2000;
+std::atomic<bool> g_reverse{false};
+std::atomic<ULONGLONG> g_reverseUntil{0};
+
+bool PassThroughForCamera() {
+    if (!g_takeover.load(std::memory_order_relaxed)) return false;
+    if (g_reverse.load(std::memory_order_relaxed)) return true;
+    const ULONGLONG until = g_reverseUntil.load(std::memory_order_relaxed);
+    return until != 0 && GetTickCount64() < until;
+}
 ID3D11Texture2D* g_placeholder = nullptr;  // the game's texture (we keep one reference to compare pointers safely)
 ID3D11Texture2D* g_ourTex = nullptr;       // our private BGRA texture
 ID3D11ShaderResourceView* g_ourSrv = nullptr;
@@ -90,7 +102,7 @@ void LogDesc(const char* what, const D3D11_TEXTURE2D_DESC& d, bool hasInit) {
          static_cast<unsigned>(d.Usage), d.BindFlags, d.CPUAccessFlags, d.MiscFlags, hasInit ? 1 : 0);
 }
 
-// CoachNowPlaying: the placeholder is the mod's own file /material/ui/cpc_np/np.dds, a BC3 texture with one mip level
+// The placeholder is the CarPlay mod's own file /material/ui/cpc_np/np.dds, a BC3 texture with one mip level
 // and the deliberately odd size 60x1996 that no game texture uses. The game creates it without data (it streams the
 // pixels in later), so it can only be recognised by its description: every field has to match.
 bool IsPlaceholder(const D3D11_TEXTURE2D_DESC* d) {
@@ -1209,6 +1221,7 @@ void STDMETHODCALLTYPE HookPSSetSRV(ID3D11DeviceContext* ctx, UINT start, UINT n
     {
         // MUSIK picture (our main texture) and ANKUNFT time (eta_screen) are swapped independently.
         ID3D11ShaderResourceView* ours = g_ourSrvAtomic.load(std::memory_order_relaxed);
+        if (ours && PassThroughForCamera()) ours = nullptr;  // reversing: the game's screen (backup camera) shows
         bool any = false;
         bool isScreen[128];
         for (UINT i = 0; i < n; ++i) {
@@ -1519,7 +1532,7 @@ bool D3D11HooksInstall(bool replaceTexture, bool uploadFrames, bool touch) {
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = DummyWndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
-    wc.lpszClassName = L"CoachNowPlayingDummy";
+    wc.lpszClassName = L"EtsNowPlayingDummy";
     RegisterClassExW(&wc);
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPED, 0, 0, 16, 16, nullptr, nullptr,
                                 wc.hInstance, nullptr);
@@ -1626,4 +1639,12 @@ int TakeoverPage() { return g_page.load(std::memory_order_relaxed); }
 
 namespace ep {
 bool TakeoverActive() { return g_takeover.load(std::memory_order_relaxed); }
+
+void TakeoverSetReverse(bool reversing) {
+    if (reversing) {
+        if (!g_reverse.exchange(true) && g_takeover.load()) Logf("TAKEOVER reverse gear: the game's screen (park camera) shows");
+        return;
+    }
+    if (g_reverse.exchange(false)) g_reverseUntil.store(GetTickCount64() + kReverseHoldMs);
+}
 }  // namespace ep

@@ -3,7 +3,7 @@ name: Build
 # Both builds of the plugin on every push/PR:
 #   windows-msvc  - the Windows build (MSVC, Windows media controls), like build.bat. Keeps the fork building on Windows.
 #   linux-mingw   - the Linux/Proton build (llvm-mingw cross compiler, MPRIS bridge), like linux/install.sh.
-# Each uploads its CoachNowPlaying.dll as an artifact for testing.
+# Each uploads its EtsNowPlaying.dll as an artifact for testing.
 
 on:
   push:
@@ -27,8 +27,8 @@ jobs:
         run: cmake --build build --config Release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: CoachNowPlaying-windows
-          path: build/Release/CoachNowPlaying.dll
+          name: EtsNowPlaying-windows
+          path: build/Release/EtsNowPlaying.dll
           if-no-files-found: error
 
   linux-mingw:
@@ -56,6 +56,6 @@ jobs:
         run: python3 -m py_compile tools/*.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: CoachNowPlaying-linux
-          path: build-linux/CoachNowPlaying.dll
+          name: EtsNowPlaying-linux
+          path: build-linux/EtsNowPlaying.dll
           if-no-files-found: error

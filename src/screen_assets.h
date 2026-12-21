@@ -3,12 +3,10 @@
 
 namespace ep {
 
-// Size of the placeholder texture shipped by the "CarPlay-Style Infotainment for Coaches" mod
-// (/material/ui/cpc_np/np.dds). The D3D11 hook recognises the MUSIK page by this unusual size.
+// Size of the music page placeholder shipped by the CarPlay mods ("[Trucks] Car Play" and "[Coaches] Car Play" for
+// ETS2, EtsNowPlaying's Road Trip screens for ATS): /material/ui/cpc_np/np.dds. The D3D11 hook recognises the music
+// page by this unusual size.
 constexpr UINT kPlaceholderWidth = 60;
 constexpr UINT kPlaceholderHeight = 1996;
-
-// Not used by CoachNowPlaying (the mod ships the placeholder), kept for the original EtsNowPlaying code path.
-bool EnsureScreenAssets(const std::wstring& dir);
 
 }  // namespace ep
