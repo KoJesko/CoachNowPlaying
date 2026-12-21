@@ -1248,7 +1248,8 @@ HRESULT STDMETHODCALLTYPE HookCreateTexture2D(ID3D11Device* dev, const D3D11_TEX
     }
     if (g_replaceTexture && *out && IsPlaceholder(desc)) {
         ModPlaceholderAdd(*desc, *out);
-        if (g_takeover && GetSettings().gpsTakeoverAuto) TakeoverPauseForMod("the mod's CarPlay screen is loaded", false);
+        // No pause here: the game also loads a mod screen it does not show (Mustang 67: CarPlay went away until the next
+        // vehicle change). The takeover pauses when the mod's screen is drawn (TakeoverAutoTick).
         if (!g_takeover) OnPlaceholderCreated(dev, *desc, *out, init != nullptr);
     }
     else if (g_replaceTexture && *out && EtaIsPlaceholder(desc)) EtaOnPlaceholderCreated(dev, *desc, *out, g_createTex2D);
