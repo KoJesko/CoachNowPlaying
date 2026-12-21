@@ -12,6 +12,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0-beta.1"><img src="https://img.shields.io/badge/Download-2.0.0%20beta%201-c9484f?style=for-the-badge" alt="Download EtsNowPlaying 2.0.0 beta 1"></a>
+</p>
+
+<p align="center">
   <a href="#whats-new-in-2">What's new</a> ·
   <a href="#which-screen">Which screen</a> ·
   <a href="#install">Install</a> ·
@@ -83,7 +87,9 @@ screen (`gps_takeover=auto`).
 ## Install
 
 1. Close the game.
-2. Put **`EtsNowPlaying.dll`** into the game's `plugins` folder (create it if it doesn't exist):
+2. Download **`EtsNowPlaying-2.0.0-beta.1-windows.zip`** from the [release](https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0-beta.1)
+   (beta: not driven in the game yet, please report what you see) and unzip it.
+   Put **`EtsNowPlaying.dll`** into the game's `plugins` folder (create it if it doesn't exist):
 
    ```text
    ...\Steam\steamapps\common\Euro Truck Simulator 2\bin\win_x64\plugins\
@@ -178,6 +184,14 @@ picture took (`SCREEN` lines for a CarPlay mod, `TAKEOVER` lines for the cab scr
 - **Known limitation:** with `gps_takeover=auto`, the first CarPlay screen that loads switches the cab screen
   takeover off for the rest of the session. So after driving a Road Trip car, a truck shows the picture again only
   after a game restart.
+
+## Where the code lives
+
+EtsNowPlaying 2 is built on [CoachNowPlaying's Linux branch](https://github.com/KoJesko/CoachNowPlaying/tree/linux) and
+developed here, on the `linux` branch (the default). CoachNowPlaying keeps a copy as its branch
+[`etsnowplaying`](https://github.com/KoJesko/CoachNowPlaying/tree/etsnowplaying), updated from here every hour: commit
+here, not there. CoachNowPlaying fixes come in with a plain `git merge` of its `linux` branch. The `main` branch is
+still the original EtsNowPlaying 1.x by jxhnch.
 
 ## Build it yourself
 

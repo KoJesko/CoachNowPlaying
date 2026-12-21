@@ -66,8 +66,9 @@ cd EtsNowPlaying
 ```
 
 The installer:
-1. **Builds the DLL** if [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) is in `~/.local/opt/`. Otherwise put
-   `EtsNowPlaying.dll` from the Linux release into `linux/` first.
+1. **Builds the DLL** if [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) is in `~/.local/opt/`. Otherwise download
+   `EtsNowPlaying-linux.dll` from the [release](https://github.com/KoJesko/EtsNowPlaying/releases/tag/v2.0.0-beta.1) and
+   save it as `linux/EtsNowPlaying.dll` first.
 2. **Copies it** into `bin/win_x64/plugins/` of **ETS2 and ATS** (each one it finds), backing up an existing build as
    `EtsNowPlaying.dll.bak-<date>`. A game that has **CoachNowPlaying.dll** is skipped, because both plugins draw onto the
    same screens; remove CoachNowPlaying there or pass `--with-coach`.
@@ -96,6 +97,13 @@ next page shows: **Map** (the game's map with the now-playing bar), **Music**, *
 
 **Reverse gear:** while it is engaged (and two seconds after), the game's own screen shows, so a vehicle's park/backup
 camera appears as usual. With a CarPlay mod the game does this itself.
+
+## Where the code lives
+
+Develop on this repository's `linux` branch. CoachNowPlaying keeps a copy as its branch
+[`etsnowplaying`](https://github.com/KoJesko/CoachNowPlaying/tree/etsnowplaying), fast-forwarded from here every hour by
+its workflow `sync-etsnowplaying.yml`; don't commit there. To bring in CoachNowPlaying fixes:
+`git fetch <coachnowplaying> && git merge <coachnowplaying>/linux`.
 
 ## Settings
 
