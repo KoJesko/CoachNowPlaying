@@ -22,27 +22,32 @@ EtsNowPlaying uses it as it is. See CoachNowPlaying's
 
 ```mermaid
 flowchart TD
-    start(["Which game?"]) --> ets2{"ETS2: do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    start(["Which game?"]) --> ets2{"ETS2: what do you drive?"}
     start --> atsp["ATS<br/>Plugin: EtsNowPlaying"]
 
-    ets2 -- "yes" --> cnp["Plugin: CoachNowPlaying"]
-    ets2 -- "no" --> etsnp2["Plugin: EtsNowPlaying"]
-    cnp --> tmp{"On TruckersMP?"}
-    etsnp2 --> tmp
-    tmp -- "yes (no Workshop mods)" --> nomod["No mod: picture on the<br/>game's own cab screen"]
-    tmp -- "no" --> ets2veh{"Vehicle?"}
-    ets2veh -- "coach" --> coaches["Mod: [Coaches] Car Play"]
-    ets2veh -- "truck" --> trucks["Mod: [Trucks] Car Play"]
+    ets2 -- "coach" --> extras{"Do you want the coach extras?<br/>(stop announcements, passenger TV)"}
+    extras -- "yes" --> cnp["Plugin: CoachNowPlaying"]
+    extras -- "no" --> etsnpc["Plugin: EtsNowPlaying"]
+    cnp --> ctmp{"Coach on TruckersMP?"}
+    etsnpc --> ctmp
+    ctmp -- "yes (no Workshop mods)" --> cnomod["No mod: picture on the<br/>game's own cab screen"]
+    ctmp -- "no" --> coaches["Mod: [Coaches] Car Play"]
 
-    atsp --> atstmp{"On TruckersMP?"}
+    ets2 -- "truck" --> etsnpt["Plugin: EtsNowPlaying"]
+    etsnpt --> ttmp{"Truck on TruckersMP?"}
+    ttmp -- "yes (no Workshop mods)" --> tnomod["No mod: picture on the<br/>game's own cab screen"]
+    ttmp -- "no" --> trucks["Mod: [Trucks] Car Play"]
+
+    atsp --> atstmp{"ATS on TruckersMP?"}
     atstmp -- "yes (no mods)" --> atsnomod["No mod: picture on the<br/>game's own cab screen"]
     atstmp -- "no" --> ats{"What do you drive?"}
     ats -- "Road Trip car<br/>(F-150, Bronco, Challenger, RAM 1500)" --> rt["Mod: EtsNowPlaying Road Trip screens<br/>(tools/gen_roadtrip_mod.py)"]
-    ats -- "truck or other car" --> atsnomod
+    ats -- "truck or other car" --> atsnomod2["No mod: picture on the<br/>game's own cab screen"]
 ```
 
 Only one of the two plugins can be in a game's `plugins` folder, so the plugin is chosen per game and the mod per
-vehicle. Every way keeps the backup camera: the CarPlay mods leave the game's park camera page alone, and without a mod
+vehicle. If you drive both trucks and coaches in ETS2, either plugin works with both CarPlay mods; CoachNowPlaying
+adds the coach extras, EtsNowPlaying shows Spotify and other players on Windows too. Every way keeps the backup camera: the CarPlay mods leave the game's park camera page alone, and without a mod
 the game's own screen shows while you reverse.
 
 On Linux, `./linux/install.sh` installs EtsNowPlaying and the Road Trip screens; it skips a game that has
