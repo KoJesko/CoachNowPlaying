@@ -50,7 +50,7 @@ std::atomic<bool> g_off{false};
 // ---------------------------------------------------------------------------------------------
 std::mutex g_screenMx;
 // GPS takeover in use ([screen] gps_takeover=1, or auto until the mod's screen loads). Read on the render thread, set at
-// start and cleared once by TakeoverStopForMod.
+// start; with gps_takeover=auto it pauses while a mod's screen is in use (TakeoverPauseForMod / TakeoverResume).
 std::atomic<bool> g_takeover{false};
 // Reverse gear (telemetry): while it is in, and kReverseHoldMs after, the takeover lets the game's own cab screen show,
 // so vehicles with a park/backup camera (ATS Road Trip cars, trucks with camera mirrors) show the camera as usual.
@@ -75,6 +75,21 @@ ID3D11ShaderResourceView* g_ourSrv = nullptr;
 std::atomic<ID3D11ShaderResourceView*> g_ourSrvAtomic{nullptr};
 // last time the game bound the MUSIK placeholder (= the music page is being drawn); uploads pause while it is hidden
 std::atomic<ULONGLONG> g_screenBoundTick{0};
+// gps_takeover=auto with a CarPlay mod (Road Trip screens): the takeover pauses while the game draws the mod's screen
+// and resumes on the next vehicle change, so a truck or a car without the mod gets the picture again in the same session.
+std::atomic<bool> g_takeoverPaused{false};
+std::atomic<ULONGLONG> g_modBoundTick{0};     // last time the game bound one of the mod's placeholders
+std::atomic<ULONGLONG> g_takeoverSince{0};    // the takeover (re)started: only later mod binds pause it
+std::atomic<unsigned> g_vehicleSerial{0};     // counts vehicle changes
+std::atomic<unsigned> g_pausedSerial{0};      // ... the count when the takeover paused
+std::atomic<unsigned> g_seqAtVehicle{0};      // g_gpsSeq at the last vehicle change: newer cab screens are its own
+// The mod's music placeholders (np / nptall) and the game's views of them: kept apart from the takeover's own lists,
+// which forget them, so the mod's picture can come back after a pause.
+constexpr int kMaxMod = 8;
+std::atomic<ID3D11ShaderResourceView*> g_modViews[kMaxMod];
+std::atomic<bool> g_modViewTall[kMaxMod];
+ID3D11Texture2D* g_modPlaceholder[2] = {nullptr, nullptr};  // [0] np, [1] nptall (one reference each, g_screenMx)
+D3D11_TEXTURE2D_DESC g_modDesc[2] = {};
 bool g_placeholderSrgb = false;
 
 constexpr int kMaxSwap = 8;
@@ -336,7 +351,9 @@ void OnGpsTargetCreated(const D3D11_TEXTURE2D_DESC& d, ID3D11Texture2D* tex) {
             g_gpsManual = false;                                       // an older Ctrl+Shift+F10 pick was for the old pair
         }
         index = g_gps.size() - 1;
-        if (!g_gpsOff && !g_gpsShown) {
+        if (!g_takeover) {
+            // paused (auto, the mod's screen in use): only kept, for when the takeover resumes
+        } else if (!g_gpsOff && !g_gpsShown) {
             if (g_gpsSkip > 0) --g_gpsSkip;
             else select = true;
         } else if (g_gpsShown && !g_gpsOff && !g_gpsManual && GetSettings().gpsTakeoverPick == 0 && seq % 2 == 1) {
@@ -402,18 +419,136 @@ void GpsCycle() {
     GpsSelect(next, "Ctrl+Shift+F10");
 }
 
-// gps_takeover=auto and the mod's own CarPlay screen just loaded (single player with the mod): give the game's cab
-// screen back and let the mod path work as without the takeover.
-void TakeoverStopForMod() {
-    if (!g_takeover.exchange(false)) return;
-    GpsSelect(nullptr, "gps_takeover=auto: the mod's CarPlay screen is loaded, the mod shows the picture");
+bool IsModView(ID3D11ShaderResourceView* s, bool* tall = nullptr) {
+    for (int i = 0; i < kMaxMod; ++i) {
+        if (g_modViews[i].load(std::memory_order_relaxed) == s) {
+            if (tall) *tall = g_modViewTall[i].load(std::memory_order_relaxed);
+            return true;
+        }
+    }
+    return false;
+}
+
+void ModViewAdd(ID3D11ShaderResourceView* s, bool tall) {
+    if (IsModView(s)) return;
+    for (int i = 0; i < kMaxMod; ++i) {
+        ID3D11ShaderResourceView* expected = nullptr;
+        g_modViewTall[i].store(tall);
+        if (g_modViews[i].compare_exchange_strong(expected, s)) return;
+    }
+}
+
+void ModViewForget(ID3D11ShaderResourceView* s) {
+    for (auto& slot : g_modViews) {
+        ID3D11ShaderResourceView* expected = s;
+        slot.compare_exchange_strong(expected, nullptr);
+    }
+}
+
+// The game made one of the mod's music placeholders: remember it (the takeover may replace g_placeholder later).
+void ModPlaceholderAdd(const D3D11_TEXTURE2D_DESC& d, ID3D11Texture2D* tex) {
+    const int k = d.Width == kPlaceholderTallWidth ? 1 : 0;
+    std::lock_guard<std::mutex> lock(g_screenMx);
+    if (g_modPlaceholder[k]) g_modPlaceholder[k]->Release();
+    g_modPlaceholder[k] = tex;
+    tex->AddRef();
+    g_modDesc[k] = d;
+}
+
+int ModPlaceholderIndex(ID3D11Resource* res) {
+    if (!res) return -1;
+    std::lock_guard<std::mutex> lock(g_screenMx);
+    for (int k = 0; k < 2; ++k) {
+        if (g_modPlaceholder[k] && res == g_modPlaceholder[k]) return k;
+    }
+    return -1;
+}
+
+// The mod's music page shows our picture again: our texture next to its placeholder, and its views swapped.
+void ModScreenRestore() {
+    ID3D11Texture2D* ph = nullptr;
+    D3D11_TEXTURE2D_DESC d{};
     {
         std::lock_guard<std::mutex> lock(g_screenMx);
-        for (GpsCand& c : g_gps) c.tex->Release();
-        g_gps.clear();
+        for (int k = 1; k >= 0 && !ph; --k) {
+            if (g_modPlaceholder[k]) {
+                ph = g_modPlaceholder[k];
+                d = g_modDesc[k];
+            }
+        }
+        if (ph) ph->AddRef();
     }
+    if (!ph) return;
+    ID3D11Device* dev = nullptr;
+    ph->GetDevice(&dev);
+    if (dev) {
+        OnPlaceholderCreated(dev, d, ph, false);
+        for (int i = 0; i < kMaxMod; ++i) {
+            ID3D11ShaderResourceView* v = g_modViews[i].load();
+            if (!v) continue;
+            {
+                std::lock_guard<std::mutex> lock(g_screenMx);
+                g_placeholderTall = g_modViewTall[i].load();
+            }
+            OnPlaceholderViewCreated(dev, v, nullptr);  // the view is only a key here, never used
+        }
+        dev->Release();
+    }
+    ph->Release();
+}
+
+// gps_takeover=auto and the mod's own screen is in use (Road Trip car with the mod): give the game's cab screen back and
+// let the mod path work as without the takeover, until the next vehicle change. The cab screen candidates stay known.
+void TakeoverPauseForMod(const char* why, bool restoreMod) {
+    if (!g_takeover.exchange(false)) return;
+    g_takeoverPaused = true;
+    g_pausedSerial = g_vehicleSerial.load();
+    GpsSelect(nullptr, why);
     FitDisable();
-    Logf("TAKEOVER off for this session (auto): the mod is loaded");
+    if (restoreMod) ModScreenRestore();
+    Logf("TAKEOVER paused (auto): %s; it resumes on the next vehicle change", why);
+}
+
+// After a vehicle change: the takeover again, on the newest cab screen pair the new vehicle made (or the next one).
+void TakeoverResume() {
+    if (!g_takeoverPaused.exchange(false)) return;
+    ClearSwapSrvs();  // the mod's views: its placeholder stays transparent until the mod is drawn again
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        g_screenTall = false;
+        g_gpsShown = nullptr;
+        g_gpsManual = false;
+        g_gpsSkip = std::max(0, GetSettings().gpsTakeoverPick);
+    }
+    g_takeoverSince = GetTickCount64();
+    g_takeover = true;
+    FitInit(GetSettings().autoFit);
+    ID3D11Texture2D* pick = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_screenMx);
+        const unsigned since = g_seqAtVehicle.load();
+        const GpsCand* best = nullptr;
+        for (const GpsCand& c : g_gps) {
+            if (c.seq < since || OnlyWeHold(c.tex)) continue;
+            if (!best || (c.seq % 2 == 1 && (best->seq % 2 == 0 || c.seq > best->seq)) ||
+                (best->seq % 2 == 0 && c.seq > best->seq))
+                best = &c;
+        }
+        if (best) pick = best->tex;
+    }
+    Logf("TAKEOVER resumed (auto, vehicle change)%s", pick ? "" : ": CarPlay on the next cab screen the game makes");
+    if (pick) GpsSelect(pick, "resumed after a vehicle change");
+}
+
+// Once a frame (Present): pause while the mod's screen is drawn, resume after a vehicle change.
+void TakeoverAutoTick() {
+    if (!GetSettings().gpsTakeoverAuto) return;
+    if (g_takeover.load()) {
+        const ULONGLONG bound = g_modBoundTick.load(std::memory_order_relaxed);
+        if (bound != 0 && bound > g_takeoverSince.load()) TakeoverPauseForMod("the mod's screen is drawn", true);
+    } else if (g_takeoverPaused.load() && g_vehicleSerial.load() != g_pausedSerial.load()) {
+        TakeoverResume();
+    }
 }
 
 // ---- GPS takeover: which displays show the picture ------------------------------------------------------------------
@@ -974,11 +1109,12 @@ HRESULT STDMETHODCALLTYPE HookCreateTexture2D(ID3D11Device* dev, const D3D11_TEX
         return hr;
     }
     if (g_replaceTexture && *out && IsPlaceholder(desc)) {
-        if (g_takeover && GetSettings().gpsTakeoverAuto) TakeoverStopForMod();
-        OnPlaceholderCreated(dev, *desc, *out, init != nullptr);
+        ModPlaceholderAdd(*desc, *out);
+        if (g_takeover && GetSettings().gpsTakeoverAuto) TakeoverPauseForMod("the mod's CarPlay screen is loaded", false);
+        if (!g_takeover) OnPlaceholderCreated(dev, *desc, *out, init != nullptr);
     }
     else if (g_replaceTexture && *out && EtaIsPlaceholder(desc)) EtaOnPlaceholderCreated(dev, *desc, *out, g_createTex2D);
-    else if (g_replaceTexture && *out && g_takeover && IsGpsRenderTarget(desc)) OnGpsTargetCreated(*desc, *out);
+    else if (g_replaceTexture && *out && (g_takeover || g_takeoverPaused) && IsGpsRenderTarget(desc)) OnGpsTargetCreated(*desc, *out);
     return hr;
 }
 
@@ -1264,6 +1400,9 @@ void STDMETHODCALLTYPE HookPSSetSRV(ID3D11DeviceContext* ctx, UINT start, UINT n
         bool isScreen[128];
         for (UINT i = 0; i < n; ++i) {
             ID3D11ShaderResourceView* s = srvsIn[i];
+            const bool takeoverNow = g_takeover.load(std::memory_order_relaxed);
+            if (s && takeoverNow && IsModView(s))
+                g_modBoundTick.store(GetTickCount64(), std::memory_order_relaxed);  // the mod's music page is drawn
             const int slot = ours && s ? SwapSlot(s) : -1;
             isScreen[i] = slot >= 0;
             if (isScreen[i]) {
@@ -1271,6 +1410,8 @@ void STDMETHODCALLTYPE HookPSSetSRV(ID3D11DeviceContext* ctx, UINT start, UINT n
                 g_screenTall.store(g_swapTall[slot].load(std::memory_order_relaxed), std::memory_order_relaxed);
             }
             ID3D11ShaderResourceView* rep = isScreen[i] ? ours : EtaSwapFor(s);
+            if (rep && !isScreen[i] && takeoverNow)
+                g_modBoundTick.store(GetTickCount64(), std::memory_order_relaxed);  // a field of the mod (dock, ...)
             if (rep) {
                 if (!any) {
                     memcpy(swapped, srvsIn, n * sizeof(swapped[0]));
@@ -1328,19 +1469,33 @@ HRESULT STDMETHODCALLTYPE HookCreateSRV(ID3D11Device* dev, ID3D11Resource* res,
         // A new view may reuse the address of a released one: forget what we knew about it.
         RemoveSwapSrv(*out);
         EtaForgetView(*out);
-        if (g_takeover) GpsForgetView(*out);
+        if (g_takeover || g_takeoverPaused) GpsForgetView(*out);
+        ModViewForget(*out);
         if (EtaIsPlaceholderResource(res)) EtaOnPlaceholderViewCreated(dev, res, *out, desc, g_createSrv);
         {
             std::lock_guard<std::mutex> lock(g_mx);
             g_srvCache.erase(*out);
         }
+        const int mod = ModPlaceholderIndex(res);
         bool isPlaceholder = false;
-        if (res) {
+        if (res && mod < 0) {
             std::lock_guard<std::mutex> lock(g_screenMx);
             isPlaceholder = res == g_placeholder;
         }
-        if (isPlaceholder) OnPlaceholderViewCreated(dev, *out, desc);
-        else if (res && g_takeover) OnGpsViewCreated(dev, res, *out, desc);
+        if (mod >= 0) {  // a view of the mod's music page (np / nptall)
+            ModViewAdd(*out, mod == 1);
+            if (!g_takeover) {
+                {
+                    std::lock_guard<std::mutex> lock(g_screenMx);
+                    g_placeholderTall = mod == 1;
+                }
+                OnPlaceholderViewCreated(dev, *out, desc);
+            }
+        } else if (isPlaceholder) {
+            OnPlaceholderViewCreated(dev, *out, desc);
+        } else if (res && (g_takeover || g_takeoverPaused)) {
+            OnGpsViewCreated(dev, res, *out, desc);
+        }
     }
     return hr;
 }
@@ -1435,6 +1590,7 @@ void OnFrame(IDXGISwapChain* sc) {
     static const int keys[4] = {VK_F6, VK_F7, VK_F8, VK_F9};
 
     if (g_mode.load() == kRecording && GetTickCount64() >= g_recordUntil) FinishRecording();
+    TakeoverAutoTick();
     UploadScreenFrame();
     EtaUpload();
     TouchOnPresent(sc);
@@ -1685,6 +1841,12 @@ bool TakeoverActive() { return g_takeover.load(std::memory_order_relaxed); }
 bool ScreenTall() { return !g_takeover.load(std::memory_order_relaxed) && g_screenTall.load(std::memory_order_relaxed); }
 
 void TakeoverSetVehicle(const std::string& vehicleId) {
+    static std::string last;
+    if (vehicleId != last) {
+        last = vehicleId;
+        g_seqAtVehicle = g_gpsSeq;
+        ++g_vehicleSerial;  // a paused takeover (auto) resumes at the next Present
+    }
     std::string id;
     for (char ch : vehicleId) id += static_cast<char>(tolower(static_cast<unsigned char>(ch)));
     bool camera = false;

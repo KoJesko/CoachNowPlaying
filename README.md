@@ -183,9 +183,9 @@ picture took (`SCREEN` lines for a CarPlay mod, `TAKEOVER` lines for the cab scr
 - **Without a mod, the picture is on the wrong display or missing:** Ctrl+Shift+F10 picks the next screen texture; the
   choice for the next start is `gps_takeover_pick` in the INI.
 - **ATS Road Trip after a game update:** run `tools/gen_roadtrip_mod.py` again.
-- **Known limitation:** with `gps_takeover=auto`, the first CarPlay screen that loads switches the cab screen
-  takeover off for the rest of the session. So after driving a Road Trip car, a truck shows the picture again only
-  after a game restart.
+- **Switching vehicles:** with `gps_takeover=auto` the cab screen takeover pauses while the game draws a CarPlay mod's
+  screen (a Road Trip car with the mod) and resumes on the next vehicle change, so trucks and the cars without the mod
+  (phone mount) get the picture in the same session.
 
 ## Where the code lives
 
