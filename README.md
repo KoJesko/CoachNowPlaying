@@ -38,13 +38,14 @@ flowchart TD
 
 Only one of the two plugins can be in a game's `plugins` folder, so the plugin is chosen per game and the mod per
 vehicle. If you drive both trucks and coaches in ETS2, either plugin works with both CarPlay mods; CoachNowPlaying
-adds the coach extras, EtsNowPlaying shows Spotify and other players on Windows too. The Road Trip screens mod is made
+adds the coach extras. The Road Trip screens mod is made
 by `tools/gen_roadtrip_mod.py` in EtsNowPlaying. Every way keeps the backup camera: the CarPlay mods leave the game's
 park camera page alone, and without a mod the game's own screen shows while you reverse.
 
 ## What it adds
 - **Music page** and **"now playing" bar** on the map page for the in-game radio (song, artist, cover, station logo).
-  The bar only shows while the radio plays.
+  With the in-game radio off, both show what the system plays instead (Spotify, Music Assistant, ETS2/ATS Local
+  Radio, ...), see [Music players and Local Radio](#music-players-and-local-radio).
 - **Arrival time as a real clock time** – the game's own field shows the remaining travel time ("25:08");
   the plugin shows e.g. `22:52 +1` (tomorrow). On bus lines this is the arrival at the final stop.
 - **Next stop** (bus lines, CarPlay mod 0.8.2+): a second chip under the arrival time with the name of the next stop and
@@ -108,6 +109,22 @@ through the game's volume settings.
 
 **Convoy:** if joining a Convoy session fails with "DLCs do not match", set `[radio] stream_titles=0` in the INI.
 The radio info (music page, now playing bar) is then off; arrival time and speed limit keep working.
+
+## Music players and Local Radio
+With the in-game radio off, the music page and the map bar show what the system plays, with title, cover, progress
+bar and buttons: on Windows from the Windows media controls (any player by default; `[media] app_filter` = part of a
+player's name to show only that one), on Linux/Proton from `coach-mpris-bridge`.
+
+[ETS2/ATS Local Radio](https://github.com/KoJesko/ets2-local-radio) in a browser is always shown, whatever
+`app_filter` says. On Windows the plugin finds its tab by the page title "ETS2/ATS Local Radio", asks Local Radio's
+server (`http://127.0.0.1:8330`, or `LOCAL_RADIO_URL`) for the station and its logo (`/nowplaying/`), and ⏮ ⏭ switch
+the station (`/control/`). Servers without those show the tab as "ETS2/ATS Local Radio" and ⏮ ⏭ go to the browser.
+
+The song on a Local Radio station (stream titles, or SongRec/Shazam when the station sends none) comes from
+`coach-mpris-bridge` (in Local Radio's repository). When it runs on the Windows PC too (port 8332, or
+`CNP_BRIDGE_PORT`) and names a player, the plugin shows that player like the Linux build; `diag.log` then says
+`MEDIA showing coach-mpris-bridge's player`. Otherwise the Windows media controls. `[media] bridge=0` (not in the
+INI by default) never asks the bridge. Only 127.0.0.1 is contacted for this.
 
 ## How it works
 Unlike EtsNowPlaying it does **not patch game code**. The mod ships transparent placeholder textures with unusual sizes

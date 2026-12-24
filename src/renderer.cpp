@@ -849,16 +849,12 @@ void Renderer::Frame(double t) {
     bool buttons = false;
     page_ = TakeoverActive() ? TakeoverPage() : kPageMusic;
     bar_[0] = bar_[1] = bar_[2] = bar_[3] = 0;
-#ifndef _MSC_VER
     const MediaSnapshot pageMedia = page_ == kPageMap ? MediaGetSnapshot() : MediaSnapshot{};
-#endif
     if (page_ == kPageTrip) DrawTrip();
     else if (page_ == kPageMap) {
         const RadioSnapshot* r = radio.active ? &radio : holdRadio ? &lastRadio_ : nullptr;
         const MediaSnapshot* m = nullptr;
-#ifndef _MSC_VER
         if (!r && pageMedia.hasSession && pageMedia.playing && !pageMedia.title.empty()) m = &pageMedia;
-#endif
         rt_->SetTransform(D2D1::Matrix3x2F::Identity());
         rt_->Clear(D2D1::ColorF(0, 0, 0, 1));
         rt_->SetTransform(drawTransform_);
@@ -866,15 +862,13 @@ void Renderer::Frame(double t) {
     }
     else if (radio.active) DrawRadio(radio, t);
     else if (holdRadio) DrawRadio(lastRadio_, t);
-#ifndef _MSC_VER
-    // Linux build: the in-game radio wins; otherwise whatever the system plays (Local Radio, Spotify, ...), drawn
-    // with upstream's own media page from 0.3.0. Windows builds stay radio-only like upstream.
+    // The in-game radio wins; otherwise whatever the system plays (Local Radio, Spotify, ...), drawn with upstream's
+    // own media page from 0.3.0. Linux: coach-mpris-bridge (media_mpris.cpp); Windows: the media controls (media.cpp).
     else if (const MediaSnapshot media = MediaGetSnapshot(); media.hasSession && media.playing && !media.title.empty()) {
         DrawMedia(media, t);
         buttons = true;
     }
-#endif
-    else DrawIdle(t);  // radio only, no Spotify/media players
+    else DrawIdle(t);
     TouchSetButtonsVisible(buttons);
     DrawTouchCursor();
     HRESULT hr = rt_->EndDraw();

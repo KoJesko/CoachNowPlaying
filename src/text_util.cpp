@@ -112,10 +112,22 @@ std::string UrlEncode(const std::string& utf8) {
 }
 
 bool JsonString(const std::string& obj, const char* key, std::string& out) {
-    std::string needle = std::string("\"") + key + "\":\"";
-    size_t p = obj.find(needle);
+    // `"key":"`, also with spaces around the colon (Python's json.dumps writes `"key": "value"`).
+    const std::string needle = std::string("\"") + key + "\"";
+    auto skipSpace = [&obj](size_t i) {
+        while (i < obj.size() && (obj[i] == ' ' || obj[i] == '\t' || obj[i] == '\r' || obj[i] == '\n')) ++i;
+        return i;
+    };
+    size_t p = std::string::npos;
+    for (size_t at = obj.find(needle); at != std::string::npos; at = obj.find(needle, at + 1)) {
+        size_t i = skipSpace(at + needle.size());
+        if (i >= obj.size() || obj[i] != ':') continue;
+        i = skipSpace(i + 1);
+        if (i >= obj.size() || obj[i] != '"') continue;
+        p = i + 1;
+        break;
+    }
     if (p == std::string::npos) return false;
-    p += needle.size();
     out.clear();
     while (p < obj.size() && obj[p] != '"') {
         if (obj[p] == '\\' && p + 1 < obj.size()) {
